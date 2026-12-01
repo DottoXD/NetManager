@@ -3,6 +3,7 @@ import 'package:netmanager/components/dialogs/cell_editor.dart';
 import 'package:netmanager/components/dialogs/error.dart';
 import 'package:netmanager/database/cell_database.dart';
 import 'package:netmanager/l10n/app_localizations.dart';
+import 'package:netmanager/types/database/cell_import_result.dart';
 import 'package:netmanager/types/storage/storage_file.dart';
 import 'package:netmanager/utils/cell_import_worker.dart';
 import 'package:netmanager/utils/database_utils.dart';

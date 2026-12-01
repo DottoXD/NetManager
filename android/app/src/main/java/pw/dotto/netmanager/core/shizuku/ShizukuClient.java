@@ -23,7 +23,7 @@ import rikka.shizuku.Shizuku;
  * TODO: proper per-SIM filtering in here!
  *
  * @author DottoXD
- * @version 0.2.3
+ * @version 0.2.5
  */
 public class ShizukuClient {
 
@@ -37,6 +37,21 @@ public class ShizukuClient {
         Map<String, Object> payload = new HashMap<>();
         Map<String, Object> imsStatus = new HashMap<>();
         List<Map<String, String>> imsLogs = new ArrayList<>();
+
+        if (!ShizukuReflectionBridge.isShellSessionAvailable()) {
+            payload.put("bridgeError", "SHIZUKU_SHELL_REQUIRED");
+            imsStatus.put("registration", "UNKNOWN");
+            imsStatus.put("regTech", "Unknown");
+            imsStatus.put("mmtel", "Unavailable");
+            imsStatus.put("mmtelVideo", "Unavailable");
+            imsStatus.put("mmtelSms", "Unavailable");
+            imsStatus.put("rcsState", "Unregistered");
+            imsStatus.put("epdgStatus", "Disconnected");
+            imsStatus.put("emergencyCapable", "Unsupported");
+            payload.put("ims", imsStatus);
+            payload.put("imsLogs", imsLogs);
+            return payload;
+        }
 
         try {
             Method newProcessMethod = Shizuku.class.getDeclaredMethod(
@@ -211,17 +226,21 @@ public class ShizukuClient {
     }
 
     private static void applyStateBlob(Map<String, Object> payload, Map<String, String> states) {
-        boolean volte = getBool(states, "cc.carrier_volte_available_bool")
-                || getBool(states, "cc.carrier_volte_capable_bool")
-                || getBool(states, "cc.carrier_volte_provisioned_bool")
-                || getBool(states, "cc.carrier_default_volte_switch_on_bool");
+        boolean volte = states.containsKey("cc.carrier_volte_available_bool")
+                ? getBool(states, "cc.carrier_volte_available_bool")
+                : getBool(states, "cc.carrier_volte_capable_bool")
+                        || getBool(states, "cc.carrier_volte_provisioned_bool")
+                        || getBool(states, "cc.carrier_default_volte_switch_on_bool");
 
-        boolean vonr = getBool(states, "cc.carrier_vonr_available_bool")
-                || getBool(states, "cc.carrier_vonr_enabled_bool");
+        boolean vonr = states.containsKey("cc.vonr_enabled_bool")
+                ? getBool(states, "cc.vonr_enabled_bool")
+                : getBool(states, "cc.carrier_vonr_available_bool")
+                        || getBool(states, "cc.carrier_vonr_enabled_bool");
 
-        boolean wfc = getBool(states, "cc.carrier_wfc_ims_available_bool")
-                || getBool(states, "cc.wfc_ims_available_bool")
-                || getBool(states, "cc.carrier_default_wfc_ims_enabled_bool");
+        boolean wfc = states.containsKey("cc.carrier_wfc_ims_available_bool")
+                ? getBool(states, "cc.carrier_wfc_ims_available_bool")
+                : getBool(states, "cc.wfc_ims_available_bool")
+                        || getBool(states, "cc.carrier_default_wfc_ims_enabled_bool");
 
         boolean vt = getBool(states, "cc.carrier_vt_available_bool");
 
@@ -229,6 +248,13 @@ public class ShizukuClient {
         payload.put("vonr", vonr);
         payload.put("wfc", wfc);
         payload.put("vt", vt);
+
+        payload.put("canEditNr", states.containsKey("cc.carrier_nr_availabilities_int_array"));
+        payload.put("canEditVolte", states.containsKey("cc.carrier_volte_available_bool"));
+        payload.put("canEditVonr", states.containsKey("cc.vonr_enabled_bool")
+                || states.containsKey("cc.carrier_vonr_available_bool")
+                || states.containsKey("cc.carrier_vonr_enabled_bool"));
+        payload.put("canEditWfc", states.containsKey("cc.carrier_wfc_ims_available_bool"));
 
         payload.put("wfcWifiOnly", getBool(states, "cc.carrier_wfc_supports_wifi_only_bool"));
         payload.put("wfcDefaultEnabled", getBool(states, "cc.carrier_default_wfc_ims_enabled_bool"));
@@ -245,13 +271,16 @@ public class ShizukuClient {
 
         String nrArr = states.get("cc.carrier_nr_availabilities_int_array");
 
-        boolean nsa = !nrArr.isEmpty() && containsToken(nrArr, "1");
-        boolean sa = !nrArr.isEmpty() && containsToken(nrArr, "2");
+        boolean nsa = containsToken(nrArr, "1");
+        boolean sa = containsToken(nrArr, "2");
         payload.put("nsaSupported", nsa);
         payload.put("saSupported", sa);
-        payload.put("nrEnabled", nsa || sa
-                || getBool(states, "cc.carrier_nr_availabilities_loaded_bool")
-                || getBool(states, "cc.carrier_nr_enabled_bool"));
+
+        boolean hasNrAvailabilityArray = states.containsKey("cc.carrier_nr_availabilities_int_array");
+        payload.put("nrEnabled", hasNrAvailabilityArray
+                ? nsa || sa
+                : getBool(states, "cc.carrier_nr_availabilities_loaded_bool")
+                        || getBool(states, "cc.carrier_nr_enabled_bool"));
     }
 
     private static boolean getBool(Map<String, String> values, String key) {

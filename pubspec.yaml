@@ -24,7 +24,7 @@ dependencies:
   sqflite: 2.4.6
   flutter_localizations:
     sdk: flutter
-  material_ui: 1.11.1
+  material_ui: 1.12.0
 
 dev_dependencies:
   flutter_test:
