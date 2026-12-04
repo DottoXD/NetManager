@@ -77,7 +77,7 @@ class IncrementalWriter implements Closeable {
 
         try {
             if (hasRecords) {
-                file.write(",");
+                file.write(',');
             }
 
             file.write(serialized);

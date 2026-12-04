@@ -208,19 +208,26 @@ class _RegistrationHero extends StatelessWidget {
               color: fgColor.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(100),
             ),
-            child: Row(
-              // broken atm
-              children: [
-                Icon(Icons.call, size: 19, color: theme.colorScheme.primary),
-                const SizedBox(width: 8),
-                Text(
-                  appLocalizations.advancedModeImsActiveRatTitle(regTech),
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: fgColor,
-                    fontWeight: FontWeight.w600,
+            child: Container(
+              decoration: BoxDecoration(
+                color: fgColor.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(100),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Icon(Icons.call, size: 19, color: theme.colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    appLocalizations.advancedModeImsActiveRatTitle(regTech),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: fgColor,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
