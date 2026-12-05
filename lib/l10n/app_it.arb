@@ -42,6 +42,22 @@
   "start": "Inizia",
   "recordingDualSimTitle": "Drive test dual SIM",
   "recordingDualSimDescription": "Salva file separati per la SIM 1 e per la SIM 2.",
+  "retryRecordingExports": "Riprova le esportazioni in sospeso ({count})",
+  "@retryRecordingExports": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "recordingsExported": "Esportate {count} registrazioni.",
+  "@recordingsExported": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "recordingStarted": "Drive test {name} iniziato...",
   "@recordingStarted": {
     "description": "A text telling the user that a recording started.",
@@ -108,6 +124,16 @@
   },
   "noValidPlmnInDatabase": "Impossibile trovare un PLMN valido in questo database",
   "convertingCells": "Convertendo le tue celle...",
+  "duplicateCellId": "Esiste già una cella con questo PLMN e cell ID.",
+  "convertedCellsCount": "Celle convertite: {count}.",
+  "@convertedCellsCount": {
+    "description": "A text telling the user the amount of cells that have been converted.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "importDatabase": "Importa database",
   "databaseIndexing": "Indicizzazione del database",
   "manageDatabases": "Gestisci database",
@@ -261,6 +287,8 @@
   "settingsAdvancedModeDescription": "La modalità avanzata consente a NetManager di unire i dati di Telephony a quelli di fonti di dati più avanzate, come Shizuku e gli strumenti di diag del modem.",
   "settingsToggleAdvancedModeAutomaticallyTitle": "Attiva automaticamente la modailtà avanzata",
   "settingsToggleAdvancedModeAutomaticallyDescription": "Attiva automaticamente la modalità avanzata appena l'app viene aperta.",
+  "settingsAutoStartNetManagerDiagTitle": "Avvio automatico di NetManagerDiag",
+  "settingsAutoStartNetManagerDiagDescription": "Avvia NetManagerDiag automaticamente quando apri la modalità avanzata. Se il daemon è già in esecuzione, NetManager si riconnetterà anche se questa opzione è disattivata.",
   "settingsPositionTitle": "Precisione della posizione",
   "settingsPositionDescription": "La precisione della posizione determina la precisione del servizio di registrazione nella mappa.",
   "settingsLikelyCellsTitle": "Mostra le celle probabilmente attive (Sperimentale)",
@@ -550,18 +578,197 @@
   "advancedModeBearersWaiting": "Nessun bearer annunciato. Attiva e disattiva i dati mobili o la modalità aereo per visualizzarli.",
   "advancedModeBearerDefault": "Bearer predefinito {id}",
   "@advancedModeBearerDefault": {
-    "placeholders": { 
-      "id": { 
-        "type": "int" 
-      } 
+    "placeholders": {
+      "id": {
+        "type": "int"
+      }
     }
   },
   "advancedModeBearerDedicated": "Bearer dedicato {id}",
   "@advancedModeBearerDedicated": {
-    "placeholders": { 
-      "id": { 
-        "type": "int" 
-      } 
+    "placeholders": {
+      "id": {
+        "type": "int"
+      }
     }
-  }
+  },
+  "networkLockTitle": "Blocco rete",
+  "networkLockUnavailableTitle": "NON DISPONIBILE",
+  "networkLockUnavailableDescription": "Nessun backend di blocco disponibile.",
+  "networkLockModemReadbackTitle": "VERIFICATO",
+  "networkLockStateUnknownTitle": "SCONOSCIUTO",
+  "networkLockHistoryResetAcceptedTitle": "NON VERIFICATO",
+  "networkLockHistoryNoRestrictionTitle": "NESSUNA RESTRIZIONE",
+  "networkLockHistoryNoRestrictionDescription": "Nessuna restrizione attiva.",
+  "networkLockCheckingCurrentTitle": "Verifica in corso...",
+  "networkLockMatchTitle": "CORRISPONDE",
+  "networkLockMatchDescription": "Le celle attive corrispondono al blocco di rete richiesto.",
+  "networkLockConflictTitle": "CONFLITTO",
+  "networkLockConflictDescription": "Una cella attiva non corrisponde al blocco di rete richiesto.",
+  "networkLockInconclusiveTitle": "INCONCLUDENTE",
+  "networkLockInconclusiveDescription": "Dati delle celle insufficienti dopo {seconds}s.",
+  "@networkLockInconclusiveDescription": {
+    "placeholders": {
+      "seconds": {
+        "type": "int",
+        "example": "20"
+      }
+    }
+  },
+  "networkLockKeepCurrent": "Mantieni attuale",
+  "networkLockRestorePrevious": "Ripristina precedente",
+  "networkLockReapplyPrevious": "Riapplica richiesta precedente",
+  "networkLockUnlockAll": "Sblocca tutto",
+  "networkLockBandSelectionTitle": "Selezione bande",
+  "networkLockGsmTitle": "GSM 2G",
+  "networkLockWcdmaTitle": "WCDMA 3G",
+  "networkLockLteTitle": "LTE 4G",
+  "networkLockNrTitle": "5G NR",
+  "networkLockAllBands": "Tutte le bande",
+  "networkLockAllSupportedBands": "Tutte le bande supportate",
+  "networkLockSelectedCount": "{count} selezionate",
+  "@networkLockSelectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "networkLockBandGsmLabel": "GSM {frequency}",
+  "@networkLockBandGsmLabel": {
+    "placeholders": {
+      "frequency": {
+        "type": "String",
+        "example": "900 MHz"
+      }
+    }
+  },
+  "networkLockBandLabel": "{band} ({frequency})",
+  "@networkLockBandLabel": {
+    "placeholders": {
+      "band": {
+        "type": "String",
+        "example": "B1"
+      },
+      "frequency": {
+        "type": "String",
+        "example": "2100 MHz"
+      }
+    }
+  },
+  "networkLockUnknown": "Sconosciuto",
+  "networkLockApplyChanges": "Applica modifiche",
+  "networkLockClearAll": "Cancella tutto",
+  "networkLockPickerDone": "Fatto",
+  "networkLockChannelTitle": "Blocca frequenza / cella",
+  "networkLockChannelInputLabel": "Canale {rat}",
+  "@networkLockChannelInputLabel": {
+    "placeholders": {
+      "rat": {
+        "type": "String",
+        "example": "EARFCN"
+      }
+    }
+  },
+  "networkLockLteChannelHint": "es. 6300",
+  "networkLockNrChannelHint": "es. 640000",
+  "networkLockPciOptional": "PCI (facoltativo)",
+  "networkLockApplyChannel": "Applica canale",
+  "networkLockUnlockChannel": "Sblocca",
+  "networkLockInvalidChannel": "Inserisci un {rat} valido.",
+  "@networkLockInvalidChannel": {
+    "placeholders": {
+      "rat": {
+        "type": "String",
+        "example": "EARFCN"
+      }
+    }
+  },
+  "networkLockInvalidPci": "Inserisci un PCI {rat} valido.",
+  "@networkLockInvalidPci": {
+    "placeholders": {
+      "rat": {
+        "type": "String",
+        "example": "LTE"
+      }
+    }
+  },
+  "networkLockClearConfirmationTitle": "Rimuovere tutti i blocchi?",
+  "networkLockClearConfirmationDescription": "Rimuove i blocchi di rete del radio HAL di Android. Altri blocchi specifici potrebbero rimanere.",
+  "networkLockCancel": "Annulla",
+  "networkLockClearConfirm": "Cancella tutto",
+  "networkLockResultNoResponse": "Il servizio non ha restituito alcun risultato.",
+  "networkLockResultChannelFallback": "Il modem ha accettato una modalità alternativa (basandosi sul numero di banda). Il canale richiesto non è quindi stato bloccato.",
+  "networkLockResultClearIncomplete": "La cancellazione è incompleta: {warning}",
+  "@networkLockResultClearIncomplete": {
+    "placeholders": {
+      "warning": {
+        "type": "String",
+        "example": "profile refused"
+      }
+    }
+  },
+  "networkLockResultClearIncompleteGeneric": "Lo sblocco non ha completato tutte le fasi di ripristino.",
+  "networkLockResultClearVerified": "Blocchi rimossi e verificati.",
+  "networkLockResultClearVerifiedProfile": "Lo sblocco è stato verificato dal modem.",
+  "networkLockResultResetAccepted": "Sblocco accettato dal modem. Attendi alcuni secondi.",
+  "networkLockResultClearNotConfirmed": "Il modem non ha confermato la rimozione dei blocchi.",
+  "networkLockResultAppliedVerified": "Applicato e verificato tramite lettura del modem.",
+  "networkLockResultAcceptedUnverified": "Accettato dall’interfaccia modem; lo stato non è verificato.",
+  "networkLockResultNotConfirmed": "Il modem non ha confermato questa modifica.",
+  "networkLockResultPreviousRestored": "La richiesta di ripristino della configurazione precedente è stata inviata.",
+  "networkLockResultKept": "La nuova richiesta è stata mantenuta.",
+  "networkLockRecentRequests": "Attività recenti",
+  "networkLockHistoryStatusConflict": "Conflitto",
+  "networkLockHistoryStatusInconclusive": "Inconcludente",
+  "networkLockHistoryStatusNotApplicable": "Non verificato",
+  "networkLockHistoryStatusVerified": "Verificato",
+  "networkLockHistoryStatusAccepted": "Accettato, non verificato",
+  "networkLockHistoryStatusPending": "In verifica",
+  "networkLockHistoryStatusKept": "Mantenuto",
+  "networkLockHistoryStatusReverted": "Ripristinato",
+  "networkLockPrimaryCell": "Primaria",
+  "networkLockSecondaryCell": "Secondaria",
+  "networkLockCellObservation": "{role} {rat}: {details}",
+  "@networkLockCellObservation": {
+    "placeholders": {
+      "role": {
+        "type": "String",
+        "example": "Primaria"
+      },
+      "rat": {
+        "type": "String",
+        "example": "LTE"
+      },
+      "details": {
+        "type": "String",
+        "example": "B1, canale 100, PCI 12"
+      }
+    }
+  },
+  "networkLockClearAllRestrictions": "Rimuovi tutti i blocchi",
+  "networkLockVerificationEvidence": "Celle attive",
+  "networkLockObservedChannel": "canale {number}",
+  "@networkLockObservedChannel": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "networkLockChannelRatLte": "LTE",
+  "networkLockChannelRatNr": "5G NR",
+  "networkLockStatusSourceModem": "Lettura modem",
+  "networkLockStatusSourceCells": "Celle attive",
+  "networkLockStatusSourceCallback": "Risposta modem",
+  "networkLockStatusSourceNone": "Nessuna prova recente",
+  "networkLockWaitingForCells": "In attesa delle celle...",
+  "networkLockTechnologiesTitle": "Tecnologie di rete preferite",
+  "networkLockTechnologiesApply": "Applica tecnologie di rete",
+  "networkLockTechnologiesApplied": "Tecnologie di rete preferite applicate.",
+  "networkLockTechnologyNr": "5G (NR)",
+  "networkLockTechnologyLte": "4G (LTE)",
+  "networkLockTechnologyWcdma": "3G (UMTS)",
+  "networkLockTechnologyGsm": "2G (GSM / CDMA)"
 }
