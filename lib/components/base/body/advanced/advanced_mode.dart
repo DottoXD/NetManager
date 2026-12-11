@@ -13,7 +13,7 @@ import 'package:netmanager/components/base/body/advanced/widgets/diag_page.dart'
 import 'package:netmanager/components/base/body/advanced/widgets/ims_logs_page.dart';
 import 'package:netmanager/components/base/body/advanced/widgets/ims_status_page.dart';
 import 'package:netmanager/components/base/body/advanced/widgets/lte_serving_cell_page.dart';
-import 'package:netmanager/components/base/body/advanced/widgets/network_lock_page.dart';
+//import 'package:netmanager/components/base/body/advanced/widgets/network_lock_page.dart';
 import 'package:netmanager/components/base/body/advanced/widgets/page_dots.dart';
 import 'package:netmanager/l10n/app_localizations.dart';
 
@@ -134,12 +134,12 @@ class _AdvancedModeBodyState extends State<AdvancedModeBody>
       icon: Icons.cell_tower_outlined,
       builder: (_) => ImsStatusPage(ims: _imsNotifier),
     ),
-    _PageType.networkLock: AdvancedSubpage(
+    /*_PageType.networkLock: AdvancedSubpage(
       title: (appLocalizations) => appLocalizations.networkLockTitle,
       icon: Icons.lock_outline,
       builder: (_) =>
           NetworkLockPage(simSlotNotifier: widget.currentSimSlotNotifier),
-    ),
+    ),*/
     _PageType.imsLogs: AdvancedSubpage(
       title: (appLocalizations) => appLocalizations.advancedModeImsLogs,
       icon: Icons.list_alt_outlined,

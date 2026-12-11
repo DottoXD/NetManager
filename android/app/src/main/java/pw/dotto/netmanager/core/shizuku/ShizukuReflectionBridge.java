@@ -12,6 +12,7 @@ import android.os.Parcelable;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import pw.dotto.netmanager.utils.DebugLogger;
@@ -23,10 +24,10 @@ import rikka.shizuku.Shizuku;
  * called across the codebase to perform reflection with Shizuku.
  *
  * @author DottoXD
- * @version 0.2.3
+ * @version 0.2.5
  */
 public final class ShizukuReflectionBridge {
-    private static final int USER_SERVICE_VERSION = 6;
+    private static final int USER_SERVICE_VERSION = 11;
     private static final long BIND_TIMEOUT_MS = 10000;
     private static final Object bindLock = new Object();
 
@@ -64,6 +65,57 @@ public final class ShizukuReflectionBridge {
         }
     }
 
+    public static String setCarrierConfig(int subId, String feature, String value, String packageName) {
+        IReflectionUserService current = ensureServiceIsRunning();
+
+        if (current == null) {
+            throw new IllegalStateException("Shizuku reflection service is unavailable.");
+        }
+
+        try {
+            return current.setCarrierConfig(subId, feature, value, packageName);
+        } catch (Exception e) {
+            invalidateService("setCarrierConfig", e);
+            throw new IllegalStateException(e.getMessage() == null ? "CarrierConfig update failed." : e.getMessage(),
+                    e);
+        }
+    }
+
+    public static boolean isShellSessionAvailable() {
+        return ensureServiceIsRunning() != null;
+    }
+
+    public static boolean isShellSessionKnownAvailable() {
+        IReflectionUserService current = service;
+
+        if (current == null)
+            return false;
+
+        try {
+            return current.asBinder().pingBinder() && current.getExecutionUid() == 2000;
+        } catch (Throwable ignored) {
+            service = null;
+            return false;
+        }
+    }
+
+    public static String executeNetworkLockCommand(String requestJson) {
+        IReflectionUserService current = ensureServiceIsRunning();
+
+        if (current == null) {
+            throw new IllegalStateException(
+                    "Shizuku must be running with ADB/shell permissions. Root Shizuku is not supported.");
+        }
+
+        try {
+            return current.executeNetworkLockCommand(requestJson);
+        } catch (Exception e) {
+            invalidateService("networkLock", e);
+            throw new IllegalStateException(e.getMessage() == null ? "Network lock request failed." : e.getMessage(),
+                    e);
+        }
+    }
+
     private static void invalidateService(String component, Exception e) {
         service = null;
         DebugLogger.add("ShizukuReflectionBridge: " + component
@@ -79,8 +131,12 @@ public final class ShizukuReflectionBridge {
         IReflectionUserService current = service;
         if (current != null) {
             try {
-                if (current.asBinder().pingBinder())
-                    return current;
+                if (current.asBinder().pingBinder()) {
+                    int executionUid = current.getExecutionUid();
+                    if (executionUid == 2000)
+                        return current;
+                    DebugLogger.add("ShizukuReflectionBridge: refusing UID " + executionUid + ".");
+                }
             } catch (Throwable ignored) {
             }
 
@@ -88,6 +144,15 @@ public final class ShizukuReflectionBridge {
         }
 
         return bindBlocking();
+    }
+
+    private static void unbindRejectedService(Shizuku.UserServiceArgs args, ServiceConnection connection) {
+        try {
+            Shizuku.unbindUserService(args, connection, true);
+        } catch (Throwable error) {
+            DebugLogger.add("ShizukuReflectionBridge: could not remove rejected user service: "
+                    + error.getClass().getSimpleName() + ": " + error.getMessage() + ".");
+        }
     }
 
     private static byte[] marshal(Parcelable parcelable) {
@@ -132,6 +197,7 @@ public final class ShizukuReflectionBridge {
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<IBinder> resultBinder = new AtomicReference<>();
         final AtomicReference<String> disconnectReason = new AtomicReference<>();
+        final AtomicBoolean bindWaitTimedOut = new AtomicBoolean(false);
 
         Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(
                 new ComponentName(PACKAGE_NAME, ReflectionUserService.class.getName()))
@@ -145,8 +211,30 @@ public final class ShizukuReflectionBridge {
             public void onServiceConnected(ComponentName name, IBinder binder) {
                 DebugLogger.add("ShizukuReflectionBridge: onServiceConnected fired, binder is "
                         + (binder == null ? "null" : "alive") + ".");
-                resultBinder.set(binder);
-                latch.countDown();
+
+                try {
+                    if (binder == null) {
+                        disconnectReason.set("null binder");
+                        return;
+                    }
+
+                    IReflectionUserService candidate = IReflectionUserService.Stub.asInterface(binder);
+                    int executionUid = candidate.getExecutionUid();
+
+                    if (executionUid != 2000 || bindWaitTimedOut.get()) {
+                        disconnectReason.set(executionUid != 2000 ? "rejected UID " + executionUid
+                                : "connection arrived after bind timeout");
+                        unbindRejectedService(args, this);
+                        return;
+                    }
+
+                    resultBinder.set(binder);
+                } catch (Throwable error) {
+                    disconnectReason.set("could not verify service UID: " + error.getClass().getSimpleName());
+                    unbindRejectedService(args, this);
+                } finally {
+                    latch.countDown();
+                }
             }
 
             @Override
@@ -187,16 +275,28 @@ public final class ShizukuReflectionBridge {
             return null;
         }
 
+        boolean connectedInTime = false;
+
         try {
-            latch.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ignored) {
+            connectedInTime = latch.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         } finally {
+            if (!connectedInTime) {
+                bindWaitTimedOut.set(true);
+                unbindRejectedService(args, connection);
+            }
             synchronized (bindLock) {
                 bindInFlight = false;
             }
         }
 
         long elapsed = System.currentTimeMillis() - start;
+
+        if (!connectedInTime) {
+            DebugLogger.add("ShizukuReflectionBridge: binding did not complete within " + BIND_TIMEOUT_MS + "ms.");
+            return null;
+        }
 
         IBinder binder = resultBinder.get();
         if (binder == null) {
@@ -214,6 +314,22 @@ public final class ShizukuReflectionBridge {
 
         DebugLogger.add("ShizukuReflectionBridge: bound in " + elapsed + "ms.");
         IReflectionUserService bound = IReflectionUserService.Stub.asInterface(binder);
+
+        try {
+            int executionUid = bound.getExecutionUid();
+
+            if (executionUid != 2000) {
+                DebugLogger.add("ShizukuReflectionBridge: refusing Shizuku user service UID " + executionUid + ".");
+                unbindRejectedService(args, connection);
+                return null;
+            }
+        } catch (Throwable error) {
+            DebugLogger.add("ShizukuReflectionBridge: could not verify Shizuku UID: " + error.getClass().getSimpleName()
+                    + ": " + error.getMessage() + ".");
+            unbindRejectedService(args, connection);
+            return null;
+        }
+
         service = bound;
 
         return bound;

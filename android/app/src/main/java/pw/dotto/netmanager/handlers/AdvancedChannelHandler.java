@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import pw.dotto.netmanager.core.shizuku.ShizukuClient;
 import pw.dotto.netmanager.MainActivity;
+import pw.dotto.netmanager.core.shizuku.ShizukuReflectionBridge;
 import pw.dotto.netmanager.utils.Permissions;
 
 /**
@@ -20,7 +21,7 @@ import pw.dotto.netmanager.utils.Permissions;
  * This class handles advanced mode cell data fetching from the Flutter side.
  *
  * @author DottoXD
- * @version 0.2.3
+ * @version 0.2.5
  */
 public class AdvancedChannelHandler implements MethodChannel.MethodCallHandler {
     private final WeakReference<MainActivity> activityReference;
@@ -86,6 +87,75 @@ public class AdvancedChannelHandler implements MethodChannel.MethodCallHandler {
                         if (finalActivity != null) {
                             finalActivity
                                     .runOnUiThread(() -> result.error("ADVANCED_DATA_ERROR", e.getMessage(), null));
+                        }
+                    }
+                }).start();
+                break;
+
+            case "setCarrierConfig":
+                if (!activity.isAdvancedMode()) {
+                    result.error("ADVANCED_MODE_DISABLED", "Advanced mode is not enabled.", null);
+                    return;
+                }
+
+                if (!(call.arguments instanceof Map)) {
+                    result.error("INVALID_ARGUMENTS", "Missing carrier configuration options.", null);
+                    return;
+                }
+
+                Map<?, ?> arguments = (Map<?, ?>) call.arguments;
+                Object featureValue = arguments.get("feature");
+                Object configValue = arguments.get("value");
+
+                if (!(featureValue instanceof String) || !(configValue instanceof String)) {
+                    result.error("INVALID_ARGUMENTS", "Invalid carrier configuration options.", null);
+                    return;
+                }
+
+                String feature = (String) featureValue;
+                String value = (String) configValue;
+                WeakReference<MainActivity> editActivityReference = this.activityReference;
+
+                new Thread(() -> {
+                    try {
+                        MainActivity currentActivity = editActivityReference.get();
+
+                        if (currentActivity == null)
+                            return;
+
+                        if (!currentActivity.isAdvancedMode()) {
+                            currentActivity.runOnUiThread(() -> result.error(
+                                    "ADVANCED_MODE_DISABLED",
+                                    "Advanced mode is not enabled.",
+                                    null));
+                            return;
+                        }
+
+                        int selectedSim = currentActivity.getSelectedSim();
+                        int subId = currentActivity.getCore() != null
+                                ? currentActivity.getCore().getSubscriptionId(selectedSim)
+                                : -1;
+
+                        if (subId <= 0) {
+                            throw new IllegalStateException(
+                                    "No active subscription is available for the selected SIM.");
+                        }
+
+                        String response = ShizukuReflectionBridge.setCarrierConfig(subId, feature, value,
+                                currentActivity.getPackageName());
+                        MainActivity finalActivity = editActivityReference.get();
+
+                        if (finalActivity != null) {
+                            finalActivity.runOnUiThread(() -> result.success(response));
+                        }
+                    } catch (Exception e) {
+                        MainActivity finalActivity = editActivityReference.get();
+
+                        if (finalActivity != null) {
+                            finalActivity.runOnUiThread(() -> result.error(
+                                    "CARRIER_CONFIG_UPDATE_ERROR",
+                                    e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(),
+                                    null));
                         }
                     }
                 }).start();
