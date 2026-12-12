@@ -21,15 +21,22 @@ import com.google.gson.Gson;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import io.sentry.Sentry;
 import okhttp3.OkHttpClient;
@@ -37,33 +44,43 @@ import okhttp3.Request;
 import okhttp3.Response;
 import pw.dotto.netmanager.core.Manager;
 import pw.dotto.netmanager.core.mobile.SIMData;
-import pw.dotto.netmanager.core.mobile.SimReceiverManager;
 import pw.dotto.netmanager.fetchers.Location;
 import pw.dotto.netmanager.MainActivity;
 import pw.dotto.netmanager.R;
+import pw.dotto.netmanager.storage.StorageHandler;
 
 /**
  * NetManager's Recording Service class is the recording component which
  * coordinates all cell coverage recording actions.
  *
  * @author DottoXD
- * @version 0.2.4
+ * @version 0.2.5
  */
 public class Service extends android.app.Service {
     private static final String USER_AGENT = "NetManager-DriveTest/Unknown";
     private static final int DEFAULT_RECORDING_INTERVAL_SECONDS = 10;
 
     private static Service instance = null;
+    private static volatile boolean cleanupInProgress;
     private ScheduledExecutorService executorService;
+    private final String recordingConsumerId = "recording-" + java.util.UUID.randomUUID();
 
     private Manager core;
 
     private final Map<Integer, RecordedData> recordedDataMap = new ConcurrentHashMap<>();
     private final Map<Integer, String> pathMap = new ConcurrentHashMap<>();
+    private final Map<Integer, String> exportNameMap = new ConcurrentHashMap<>();
+    private String recordingTreeUri;
     private final List<Integer> activeSimSlots = new ArrayList<>();
 
     private final Object recordedDataLock = new Object();
     private int selectedSim = 0;
+
+    private ScheduledFuture<?> recordingTask;
+    private volatile boolean stopping;
+
+    private final Map<Integer, IncrementalWriter> recordingWriters = new HashMap<>();
+    private final Set<Integer> failedRecordingSlots = new HashSet<>();
 
     private final Gson gson = new Gson();
     private int selectedId = -1;
@@ -94,6 +111,10 @@ public class Service extends android.app.Service {
         return instance;
     }
 
+    public static boolean isRecordingBusy() {
+        return instance != null || cleanupInProgress;
+    }
+
     @Nullable
     @Override
     public IBinder onBind(Intent intent) {
@@ -111,7 +132,7 @@ public class Service extends android.app.Service {
         }
 
         try {
-            core = new Manager(this, "recording", DEFAULT_RECORDING_INTERVAL_SECONDS);
+            core = new Manager(this, recordingConsumerId, DEFAULT_RECORDING_INTERVAL_SECONDS);
             Location.getInstance(this);
         } catch (Exception e) {
             stopSelf();
@@ -175,14 +196,6 @@ public class Service extends android.app.Service {
         }
     }
 
-    public RecordedData getRecordedData() {
-        return recordedDataMap.get(selectedSim);
-    }
-
-    public RecordedData getRecordedData(int simSlot) {
-        return recordedDataMap.get(simSlot);
-    }
-
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || core == null) {
@@ -201,6 +214,13 @@ public class Service extends android.app.Service {
         String name = intent.getStringExtra("name");
         int intervalSeconds = intent.getIntExtra("interval", DEFAULT_RECORDING_INTERVAL_SECONDS);
         String basePath = intent.getStringExtra("path");
+
+        if (!StorageHandler.hasWritePermission(this, basePath)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        recordingTreeUri = basePath;
+
         int selectedSim = intent.getIntExtra("selectedSim", 0);
         boolean dualSimMode = intent.getBooleanExtra("dualSimMode", false);
         boolean trackUsable = intent.getBooleanExtra("trackUsable", false);
@@ -222,13 +242,27 @@ public class Service extends android.app.Service {
             activeSimSlots.add(selectedSim == 0 ? 1 : 0);
         }
 
+        File recordingDirectory = new File(getFilesDir(), "recordings");
+        if (!recordingDirectory.exists() && !recordingDirectory.mkdirs()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        String safeName = name == null ? "Recording" : name.replace('/', '_').replace('\\', '_').trim();
+        if (safeName.isEmpty() || safeName.equals(".") || safeName.equals(".."))
+            safeName = "Recording";
+        String sessionId = java.util.UUID.randomUUID().toString();
+
         pathMap.clear();
+        exportNameMap.clear();
         recordedDataMap.clear();
         for (int simSlot : activeSimSlots) {
             String suffix = dualSimMode ? "_SIM" + (simSlot + 1) : "";
-            String fullPath = basePath + "/" + name + suffix + ".nmr";
+            String exportName = safeName + suffix + ".nmr";
+            File localFile = new File(recordingDirectory, sessionId + "_" + simSlot + ".nmr");
 
-            pathMap.put(simSlot, fullPath);
+            pathMap.put(simSlot, localFile.getAbsolutePath());
+            exportNameMap.put(simSlot, exportName);
             recordedDataMap.put(simSlot, new RecordedData(core.getSimOperator(simSlot), core.getPlmn(simSlot)));
         }
 
@@ -262,7 +296,17 @@ public class Service extends android.app.Service {
         }
 
         try {
-            executorService.scheduleWithFixedDelay(this::record, 0, intervalSeconds, TimeUnit.SECONDS);
+            recordingTask = executorService.scheduleWithFixedDelay(
+                    () -> {
+                        try {
+                            record();
+                        } catch (RuntimeException e) {
+                            Sentry.captureException(e);
+                        }
+                    },
+                    0,
+                    Math.max(1, intervalSeconds),
+                    TimeUnit.SECONDS);
         } catch (Exception e) {
             stopSelf();
         }
@@ -271,7 +315,9 @@ public class Service extends android.app.Service {
     }
 
     private void record() {
-        if (core == null)
+        Manager recordingCore = core;
+
+        if (stopping || recordingCore == null)
             return;
 
         Location locationFetcher = Location.getInstance(this);
@@ -289,8 +335,12 @@ public class Service extends android.app.Service {
             isUsable = testUsability();
         }
 
+        if (stopping) {
+            return;
+        }
+
         for (int simSlot : activeSimSlots) {
-            SIMData data = core.getSimNetworkData(simSlot);
+            SIMData data = recordingCore.getSimNetworkData(simSlot);
 
             if (data == null) {
                 continue;
@@ -302,7 +352,45 @@ public class Service extends android.app.Service {
                 RecordedData targetData = recordedDataMap.get(simSlot);
                 if (targetData != null) {
                     targetData.addRecord(record);
-                    saveToFile(simSlot);
+
+                    IncrementalWriter writer = recordingWriters.get(simSlot);
+
+                    if (writer == null && !failedRecordingSlots.contains(simSlot)) {
+                        try {
+                            String path = pathMap.get(simSlot);
+
+                            if (path == null) {
+                                throw new IOException("No recording path.");
+                            }
+
+                            File localFile = new File(path);
+                            StorageHandler.registerRecording(this, localFile, exportNameMap.get(simSlot),
+                                    recordingTreeUri);
+                            writer = new IncrementalWriter(localFile, targetData, gson);
+                            recordingWriters.put(simSlot, writer);
+
+                        } catch (IOException | RuntimeException e) {
+                            failedRecordingSlots.add(simSlot);
+                            Sentry.captureException(e);
+                        }
+                    }
+
+                    if (writer != null) {
+                        try {
+                            writer.append(record);
+                        } catch (IOException | RuntimeException e) {
+                            failedRecordingSlots.add(simSlot);
+                            recordingWriters.remove(simSlot);
+
+                            Sentry.captureException(e);
+
+                            try {
+                                writer.close();
+                            } catch (IOException closeError) {
+                                Sentry.captureException(closeError);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -315,18 +403,28 @@ public class Service extends android.app.Service {
             return;
 
         synchronized (recordedDataLock) {
-            try (FileOutputStream fos = new FileOutputStream(new File(filePath))) {
-                String json = gson.toJson(recData);
-                fos.write(json.getBytes(StandardCharsets.UTF_8));
-            } catch (IOException e) {
-                Sentry.captureException(e, scope -> scope.setExtra("feature", "Service saveToFile SIM" + simSlot));
-            }
-        }
-    }
+            File destination = new File(filePath);
+            File temporary = null;
 
-    private void saveAllFiles() {
-        for (int simSlot : activeSimSlots) {
-            saveToFile(simSlot);
+            try {
+                temporary = File.createTempFile("recording-", ".tmp", destination.getParentFile());
+
+                try (FileOutputStream output = new FileOutputStream(temporary);
+                        OutputStreamWriter writer = new OutputStreamWriter(output, StandardCharsets.UTF_8)) {
+                    gson.toJson(recData, writer);
+                    writer.flush();
+                    output.getFD().sync();
+                }
+
+                if (!temporary.renameTo(destination))
+                    throw new IOException("Could not finish local recording file");
+                StorageHandler.registerRecording(this, destination, exportNameMap.get(simSlot), recordingTreeUri);
+            } catch (IOException | RuntimeException e) {
+                Sentry.captureException(e, scope -> scope.setExtra("feature", "Service saveToFile SIM" + simSlot));
+            } finally {
+                if (temporary != null)
+                    temporary.delete();
+            }
         }
     }
 
@@ -350,52 +448,144 @@ public class Service extends android.app.Service {
     }
 
     private boolean ping(Network network) {
-        OkHttpClient betterClient = httpClient;
+        OkHttpClient networkClient = httpClient;
 
         if (network != null) {
-            betterClient = httpClient.newBuilder().socketFactory(network.getSocketFactory()).build();
+            networkClient = httpClient.newBuilder().socketFactory(network.getSocketFactory()).build();
         }
 
         Request request = new Request.Builder().url(usabilityTestUrl).build();
 
-        try (Response response = betterClient.newCall(request).execute()) {
+        try (Response response = networkClient.newCall(request).execute()) {
             return response.code() == 204 || response.code() == 200;
         } catch (Exception e) {
             return false;
         }
     }
 
-    @Override
-    public void onDestroy() {
-        saveAllFiles();
-        instance = null;
+    private void finishRecording() {
+        Set<Integer> fallbackSlots = new HashSet<>(failedRecordingSlots);
 
-        if (executorService != null) {
-            executorService.shutdown();
+        for (int simSlot : activeSimSlots) {
+            if (!recordingWriters.containsKey(simSlot)) {
+                fallbackSlots.add(simSlot);
+            }
+        }
+
+        for (Map.Entry<Integer, IncrementalWriter> entry : recordingWriters.entrySet()) {
+            try {
+                entry.getValue().close();
+            } catch (IOException e) {
+                fallbackSlots.add(entry.getKey());
+                Sentry.captureException(e);
+            }
+        }
+
+        recordingWriters.clear();
+
+        for (int simSlot : fallbackSlots) {
+            saveToFile(simSlot);
+        }
+
+        failedRecordingSlots.clear();
+
+        for (int simSlot : activeSimSlots) {
+            String filePath = pathMap.get(simSlot);
+            if (filePath == null)
+                continue;
+
+            File localFile = new File(filePath);
+            if (!localFile.isFile())
+                continue;
 
             try {
-                if (!executorService.awaitTermination(2, TimeUnit.SECONDS)) {
-                    executorService.shutdownNow();
-                }
-            } catch (InterruptedException e) {
-                executorService.shutdownNow();
+                StorageHandler.exportPendingRecording(this, localFile);
+            } catch (IOException | RuntimeException e) {
+                Sentry.captureException(e, scope -> scope.setExtra("feature", "Service exportRecording SIM" + simSlot));
             }
-
-            executorService = null;
         }
+    }
+
+    public void getRecordedDataJson(
+            int simSlot,
+            Consumer<String> callback) {
+        ScheduledExecutorService worker = executorService;
+
+        if (stopping || worker == null || worker.isShutdown()) {
+            callback.accept(null);
+            return;
+        }
+
+        try {
+            worker.execute(() -> {
+                String json = null;
+
+                try {
+                    RecordedData data = recordedDataMap.get(simSlot);
+
+                    if (data == null && pathMap.containsKey(simSlot)) {
+                        data = new RecordedData("NetManager", "00000");
+                    }
+
+                    if (data != null) {
+                        json = gson.toJson(data);
+                    }
+                } catch (RuntimeException e) {
+                    Sentry.captureException(e);
+                }
+
+                callback.accept(json);
+            });
+
+        } catch (Exception e) {
+            callback.accept(null);
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        stopping = true;
+        cleanupInProgress = true;
+        instance = null;
+
+        if (recordingTask != null) {
+            recordingTask.cancel(false);
+            recordingTask = null;
+        }
+
+        final Manager coreToDispose = core;
+        core = null;
+
+        Runnable cleanup = () -> {
+            try {
+                finishRecording();
+            } finally {
+                try {
+                    if (coreToDispose != null)
+                        coreToDispose.dispose();
+                } catch (RuntimeException e) {
+                    Sentry.captureException(e);
+                } finally {
+                    cleanupInProgress = false;
+                }
+            }
+        };
+
+        ExecutorService worker = executorService;
+
+        if (worker == null || worker.isShutdown()) {
+            worker = Executors.newSingleThreadExecutor();
+        }
+
+        executorService = null;
+
+        worker.execute(cleanup);
+        worker.shutdown();
 
         Location locationFetcher = Location.getInstance(this);
+
         if (locationFetcher != null) {
             locationFetcher.dispose();
-        }
-
-        if (core != null) {
-            SimReceiverManager simReceiverManager = core.getSimReceiverManager();
-            if (simReceiverManager != null)
-                simReceiverManager.unregisterStateReceiver();
-
-            core.dispose();
-            core = null;
         }
 
         stopForeground(STOP_FOREGROUND_REMOVE);
