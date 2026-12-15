@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:netmanager/components/dialogs/update_center.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:netmanager/components/dialogs/about.dart';
@@ -678,22 +680,54 @@ class _SettingsBodyState extends State<SettingsBody>
                   )
                 : const SizedBox.shrink(),
           ),
-          ListTile(
-            title: Text(_appLocalizations.settingsUpdatesTitle),
-            subtitle: Text(_appLocalizations.settingsUpdatesDescription),
-            trailing: Switch(
-              value: _checkUpdates,
-              onChanged: (bool value) async {
-                await HapticService().triggerHaptic(
-                  HapticType.selection,
-                  context,
+          if (appFlavor == 'foss') ...[
+            ListTile(
+              title: Text(_appLocalizations.settingsUpdatesTitle),
+              trailing: const Icon(Icons.system_update),
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (_) => UpdateCenter(channel: platform),
+              ),
+            ),
+            SwitchListTile(
+              title: Text(_appLocalizations.dailyUpdates),
+              value: sharedPreferences.getBool('dailyReleaseCheck') ?? false,
+              onChanged: (enabled) async {
+                final ok = await platform.invokeMethod<bool>(
+                  'dailyReleaseCheck',
+                  {
+                    'enabled': enabled,
+                    'label': _appLocalizations.updateAvailable,
+                  },
                 );
-
-                setBool("checkUpdates", value);
-                updateData();
+                if (ok != true || !mounted) return;
+                await sharedPreferences.setBool('dailyReleaseCheck', enabled);
+                if (!mounted) return;
+                setState(() {});
+                if (enabled) {
+                  await platform.invokeMethod<void>('requestPermissions', {
+                    'perms': Permissions.POST_NOTIFICATIONS,
+                  });
+                }
               },
             ),
-          ),
+          ] else
+            ListTile(
+              title: Text(_appLocalizations.settingsUpdatesTitle),
+              subtitle: Text(_appLocalizations.settingsUpdatesDescription),
+              trailing: Switch(
+                value: _checkUpdates,
+                onChanged: (bool value) async {
+                  await HapticService().triggerHaptic(
+                    HapticType.selection,
+                    context,
+                  );
+
+                  setBool("checkUpdates", value);
+                  updateData();
+                },
+              ),
+            ),
           Divider(
             height: 0,
             color: Theme.of(context).colorScheme.outlineVariant,

@@ -66,6 +66,7 @@ class _PermsState extends State<Perms> with WidgetsBindingObserver {
           privacyPolicyVersion;
       if (!hasReviewedPrivacyPolicy) return;
 
+      if (appFlavor == "foss") return;
       if (widget.sharedPreferences.getBool("checkUpdates") != true) return;
       bool updateAvailable = await checkForUpdate();
 
