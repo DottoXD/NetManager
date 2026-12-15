@@ -242,6 +242,7 @@ class _SettingsBodyState extends State<SettingsBody>
     _speedtestInstanceController = TextEditingController(
       text: _speedtestInstance,
     );
+    speedtestInstanceNotifier.addListener(_syncServer);
   }
 
   @override
@@ -249,9 +250,18 @@ class _SettingsBodyState extends State<SettingsBody>
     WidgetsBinding.instance.removeObserver(this);
 
     _mapTilesTemplateController.dispose();
+    speedtestInstanceNotifier.removeListener(_syncServer);
     _speedtestInstanceController.dispose();
 
     super.dispose();
+  }
+
+  void _syncServer() {
+    final value = speedtestInstanceNotifier.value;
+    if (_speedtestInstanceController.text != value) {
+      _speedtestInstance = value;
+      _speedtestInstanceController.text = value;
+    }
   }
 
   Future<void> checkBatteryOptimization() async {

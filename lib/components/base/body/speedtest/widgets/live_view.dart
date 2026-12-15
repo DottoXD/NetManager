@@ -1,3 +1,4 @@
+import 'package:netmanager/l10n/app_localizations.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:netmanager/components/base/body/speedtest/speedtest.dart';
 import 'package:netmanager/utils/speed_methods.dart';
@@ -18,6 +19,7 @@ class LiveView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
     bool showingLatency = stage == TestStage.LATENCY;
 
     return Column(
@@ -25,9 +27,18 @@ class LiveView extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          stage.name,
+          switch (stage) {
+            TestStage.IDLE => l.speedtestIdle,
+            TestStage.LATENCY => l.speedtestLatency,
+            TestStage.DOWNLOAD => l.speedtestDownload,
+            TestStage.UPLOAD => l.speedtestUpload,
+            TestStage.FINISHED => l.speedtestCompleted,
+          },
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.labelLarge?.copyWith(
-            letterSpacing: 3,
+            letterSpacing: 1,
             fontWeight: FontWeight.bold,
             color: stage == TestStage.LATENCY
                 ? Theme.of(context).colorScheme.secondary

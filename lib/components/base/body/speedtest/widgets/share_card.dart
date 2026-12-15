@@ -1,3 +1,4 @@
+import 'package:netmanager/l10n/app_localizations.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:netmanager/types/speedtest/history_result.dart';
@@ -175,7 +176,7 @@ class SpeedtestShareCard extends StatelessWidget {
                 Expanded(
                   child: _MainCardStat(
                     icon: Icons.south_outlined,
-                    label: "DOWNLOAD",
+                    label: AppLocalizations.of(context)!.speedtestDownload,
                     value:
                         "${formatSpeed(speedtestResult.download, unitIndex)}${getUnitString(unitIndex)}",
                     color: theme.colorScheme.primary,
@@ -184,7 +185,7 @@ class SpeedtestShareCard extends StatelessWidget {
                 Expanded(
                   child: _MainCardStat(
                     icon: Icons.north_outlined,
-                    label: "UPLOAD",
+                    label: AppLocalizations.of(context)!.speedtestUpload,
                     value:
                         "${formatSpeed(speedtestResult.upload, unitIndex)}${getUnitString(unitIndex)}",
                     color: theme.colorScheme.tertiary,
