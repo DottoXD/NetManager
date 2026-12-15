@@ -15,7 +15,6 @@ import 'package:netmanager/components/base/bars/top_bar.dart';
 import 'package:netmanager/components/floating/record_button.dart';
 import 'package:netmanager/components/floating/schedule_button.dart';
 import 'package:netmanager/components/floating/screenshot_button.dart';
-import 'package:netmanager/types/device/permissions.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -181,12 +180,6 @@ class _HomeState extends State<Home> {
         false;
 
     try {
-      widget.platform.invokeMethod<bool>("requestPermissions", {
-        "perms":
-            Permissions.READ_PHONE_STATE |
-            Permissions.ACCESS_FINE_LOCATION |
-            Permissions.ACCESS_BACKGROUND_LOCATION,
-      });
       widget.platform.invokeMethod<void>("sendNotification");
     } on PlatformException catch (e) {
       Sentry.captureException(e, stackTrace: e.stacktrace);

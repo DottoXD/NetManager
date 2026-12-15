@@ -6,7 +6,6 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 
-import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 
 import java.util.ArrayList;
@@ -91,48 +90,36 @@ public class Permissions {
         public static void request(Activity activity, int req) {
                 ArrayList<String> permissions = new ArrayList<>();
 
-                if ((req & ACCESS_FINE_LOCATION) != 0)
+                if ((req & ACCESS_FINE_LOCATION) != 0 && !check(activity, ACCESS_FINE_LOCATION)) {
+                        permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
                         permissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
-
-                if ((req & READ_PHONE_STATE) != 0)
+                }
+                if ((req & READ_PHONE_STATE) != 0 && !check(activity, READ_PHONE_STATE))
                         permissions.add(Manifest.permission.READ_PHONE_STATE);
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (req & POST_NOTIFICATIONS) != 0)
+                if ((req & POST_NOTIFICATIONS) != 0 && !check(activity, POST_NOTIFICATIONS))
                         permissions.add(Manifest.permission.POST_NOTIFICATIONS);
 
-                if (!permissions.isEmpty())
-                        ActivityCompat.requestPermissions(activity,
-                                        permissions.toArray(new String[0]),
-                                        REQ_FOREGROUND);
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && (req & ACCESS_BACKGROUND_LOCATION) != 0) {
-                        ActivityCompat.requestPermissions(activity,
-                                        new String[] { Manifest.permission.ACCESS_BACKGROUND_LOCATION },
-                                        REQ_BACKGROUND);
+                if (!permissions.isEmpty()) {
+                        ActivityCompat.requestPermissions(activity, permissions.toArray(new String[0]), REQ_FOREGROUND);
+                        return;
+                }
+                if ((req & ACCESS_BACKGROUND_LOCATION) != 0 && check(activity, ACCESS_FINE_LOCATION)
+                                && !check(activity, ACCESS_BACKGROUND_LOCATION)) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                openAppSettings(activity);
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                ActivityCompat.requestPermissions(activity,
+                                                new String[] { Manifest.permission.ACCESS_BACKGROUND_LOCATION },
+                                                REQ_BACKGROUND);
+                        }
                 }
         }
 
-        /**
-         * Handles permissions requests' results and eventually asks for the
-         * ACCESS_BACKGROUND_LOCATION permission.
-         *
-         * @param activity     A valid & active Activity object.
-         * @param requestCode  The request's code.
-         * @param permissions  The requested permissions.
-         * @param grantResults Whether the permissions were granted.
-         */
-        public static void handleResult(Activity activity, int requestCode, @NonNull String[] permissions,
-                        @NonNull int[] grantResults) {
-                if (requestCode == REQ_FOREGROUND) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                if (ActivityCompat.checkSelfPermission(activity,
-                                                Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                                        ActivityCompat.requestPermissions(activity,
-                                                        new String[] { Manifest.permission.ACCESS_BACKGROUND_LOCATION },
-                                                        REQ_BACKGROUND);
-                                }
-                        }
-                }
+        public static boolean openAppSettings(Activity activity) {
+                activity.startActivity(new android.content.Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.fromParts("package", activity.getPackageName(), null)));
+                return true;
         }
 
         public static boolean checkShizuku() {

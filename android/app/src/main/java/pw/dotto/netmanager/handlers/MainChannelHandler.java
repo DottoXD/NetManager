@@ -86,6 +86,10 @@ public class MainChannelHandler implements MethodChannel.MethodCallHandler {
                 result.success(null);
                 break;
 
+            case "openAppSettings":
+                openActivity(result, "APP_SETTINGS", () -> Permissions.openAppSettings(activity));
+                break;
+
             case "openRadioInfo":
                 openActivity(result, "MENU_RADIO_INFO", () -> Activities.openRadioInfo(activity));
                 break;
