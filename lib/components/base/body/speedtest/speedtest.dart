@@ -12,6 +12,7 @@ import 'package:netmanager/components/base/body/speedtest/widgets/quality_metric
 import 'package:netmanager/components/base/body/speedtest/widgets/speed_results.dart';
 import 'package:netmanager/components/dialogs/error.dart';
 import 'package:netmanager/components/dialogs/speedtest/schedule_test.dart';
+import 'package:netmanager/components/dialogs/speedtest/data_warning.dart';
 import 'package:netmanager/components/modals/server_modal.dart';
 import 'package:netmanager/components/modals/speedtest_history_modal.dart';
 import 'package:netmanager/database/speedtest_database.dart';
@@ -599,7 +600,8 @@ class _SpeedtestBodyState extends State<SpeedtestBody> {
     }
   }
 
-  void _startTest() {
+  Future<void> _startTest() async {
+    if (!mounted || _dialogOpen || widget.testRunningNotifier.value) return;
     final server = _selectedServerNotifier.value;
     if (_serversLoadingNotifier.value) return;
     if (server == null) {
@@ -607,6 +609,16 @@ class _SpeedtestBodyState extends State<SpeedtestBody> {
       return;
     }
 
+    _dialogOpen = true;
+    final confirmed = await confirmMobileData(context);
+    _dialogOpen = false;
+    if (!mounted ||
+        !confirmed ||
+        widget.testRunningNotifier.value ||
+        _serversLoadingNotifier.value ||
+        server != _selectedServerNotifier.value) {
+      return;
+    }
     _metricsNotifier.value = SpeedtestMetrics(stage: TestStage.LATENCY);
     widget.testRunningNotifier.value = true;
     _canShareResultNotifier.value = false;

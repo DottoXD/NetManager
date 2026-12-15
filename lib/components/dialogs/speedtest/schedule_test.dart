@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:netmanager/l10n/app_localizations.dart';
 import 'package:netmanager/utils/haptic_service.dart';
 
+import 'package:netmanager/components/dialogs/speedtest/data_warning.dart';
+
 class ScheduleSpeedtestDialog extends StatefulWidget {
   final MethodChannel platform;
   final String serverName;
@@ -65,11 +67,18 @@ class _ScheduleSpeedtestDialogState extends State<ScheduleSpeedtestDialog> {
     super.dispose();
   }
 
+  bool _confirming = false;
+
   Future<void> _startSchedule() async {
+    if (!mounted || _confirming) return;
     final int minutes = (int.tryParse(_intervalController.text) ?? 5).clamp(
       1,
       1440,
     );
+    _confirming = true;
+    final confirmed = await confirmMobileData(context, minutes: minutes);
+    _confirming = false;
+    if (!mounted || !confirmed) return;
     final int intervalMs = minutes * 60 * 1000;
 
     await widget.platform.invokeMethod("startScheduledTest", {
