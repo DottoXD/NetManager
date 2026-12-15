@@ -24,7 +24,7 @@ import pw.dotto.netmanager.handlers.DiagEventStreamHandler;
 import pw.dotto.netmanager.handlers.DiagRuntime;
 import pw.dotto.netmanager.handlers.ImsRuntime;
 import pw.dotto.netmanager.handlers.MainChannelHandler;
-import pw.dotto.netmanager.handlers.NetworkLockChannelHandler;
+//import pw.dotto.netmanager.handlers.NetworkLockChannelHandler;
 import pw.dotto.netmanager.speedtest.Client;
 import pw.dotto.netmanager.storage.StorageHandler;
 import pw.dotto.netmanager.utils.DeviceData;
@@ -69,7 +69,7 @@ public class MainActivity extends FlutterActivity {
     private MethodChannel networkLockChn;
     private MethodChannel storageChn;
     private StorageHandler storageHandler;
-    private NetworkLockChannelHandler networkLockHandler;
+    // private NetworkLockChannelHandler networkLockHandler;
     private EventChannel diagEventChn;
     private DiagEventStreamHandler diagEventStreamHandler;
 
@@ -97,8 +97,8 @@ public class MainActivity extends FlutterActivity {
         storageChn.setMethodCallHandler(storageHandler);
         advancedChn.setMethodCallHandler(new AdvancedChannelHandler(this));
         diagChn.setMethodCallHandler(new DiagChannelHandler(this));
-        networkLockHandler = new NetworkLockChannelHandler(this);
-        networkLockChn.setMethodCallHandler(networkLockHandler);
+        // networkLockHandler = new NetworkLockChannelHandler(this);
+        // networkLockChn.setMethodCallHandler(networkLockHandler);
         diagEventStreamHandler = new DiagEventStreamHandler(this);
         diagEventChn.setStreamHandler(diagEventStreamHandler);
     }
@@ -277,10 +277,12 @@ public class MainActivity extends FlutterActivity {
     public void onDestroy() {
         if (diagEventStreamHandler != null)
             diagEventStreamHandler.dispose();
-        if (networkLockHandler != null) {
-            networkLockHandler.dispose();
-            networkLockHandler = null;
-        }
+        /*
+         * if (networkLockHandler != null) {
+         * networkLockHandler.dispose();
+         * networkLockHandler = null;
+         * }
+         */
         if (storageChn != null)
             storageChn.setMethodCallHandler(null);
         if (storageHandler != null) {
