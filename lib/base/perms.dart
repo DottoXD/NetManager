@@ -37,7 +37,9 @@ class _PermsState extends State<Perms> with WidgetsBindingObserver {
   static const platform = MethodChannel('pw.dotto.netmanager/bridge');
 
   bool? hasPermissions;
-  bool isRefreshing = false;
+  int _missing = 0;
+  int _checkId = 0;
+  bool _asking = false;
   bool _showOnboarding = true;
 
   static const int _requiredPerms =
@@ -57,16 +59,14 @@ class _PermsState extends State<Perms> with WidgetsBindingObserver {
     _checkPermissions();
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (hasPermissions == false) {
-        await _requestPermissions();
-      }
-
+      if (!mounted) return;
       final bool hasReviewedPrivacyPolicy =
           (widget.sharedPreferences.getInt("privacyPolicyAcceptedVersion") ??
               0) >=
           privacyPolicyVersion;
       if (!hasReviewedPrivacyPolicy) return;
 
+      if (appFlavor == "foss") return;
       if (widget.sharedPreferences.getBool("checkUpdates") != true) return;
       bool updateAvailable = await checkForUpdate();
 
@@ -85,31 +85,47 @@ class _PermsState extends State<Perms> with WidgetsBindingObserver {
   }
 
   Future<void> _checkPermissions() async {
+    final id = ++_checkId;
+    var missing = 0;
     try {
-      final result = await platform.invokeMethod<bool>("checkPermissions", {
-        "perms": _requiredPerms,
-      });
-
-      final seenTutorial =
-          widget.sharedPreferences.getBool("seenOnboarding") ?? false;
-
-      final newValue = result ?? false;
-
-      if (hasPermissions != newValue && mounted) {
-        setState(() {
-          hasPermissions = result ?? false;
-          _showOnboarding = !seenTutorial;
+      for (final flag in [
+        Permissions.READ_PHONE_STATE,
+        Permissions.ACCESS_FINE_LOCATION,
+        Permissions.ACCESS_BACKGROUND_LOCATION,
+      ]) {
+        final granted = await platform.invokeMethod<bool>('checkPermissions', {
+          'perms': flag,
         });
+        if (!mounted || id != _checkId) return;
+        if (granted != true) missing |= flag;
       }
-    } on PlatformException catch (_) {
-      if (mounted) setState(() => hasPermissions = false);
+    } on PlatformException {
+      missing = _requiredPerms;
     }
+    if (!mounted || id != _checkId) return;
+    setState(() {
+      _missing = missing;
+      hasPermissions = missing == 0;
+      _showOnboarding =
+          !(widget.sharedPreferences.getBool('seenOnboarding') ?? false);
+    });
   }
 
   Future<void> _requestPermissions() async {
-    await platform.invokeMethod<bool>("requestPermissions", {
-      "perms": _requiredPerms,
-    });
+    if (_asking || _missing == 0) return;
+    _asking = true;
+    try {
+      final foreground =
+          _missing &
+          (Permissions.READ_PHONE_STATE | Permissions.ACCESS_FINE_LOCATION);
+      await platform.invokeMethod<void>('requestPermissions', {
+        'perms': foreground != 0
+            ? foreground
+            : Permissions.ACCESS_BACKGROUND_LOCATION,
+      });
+    } finally {
+      _asking = false;
+    }
   }
 
   @override
@@ -117,24 +133,27 @@ class _PermsState extends State<Perms> with WidgetsBindingObserver {
     AppLocalizations appLocalizations = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
 
-    if (hasPermissions == null || isRefreshing == true) {
+    if (hasPermissions == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     if (hasPermissions == false) {
       final requiredPermissions = [
-        (
-          icon: Icons.perm_phone_msg_outlined,
-          label: appLocalizations.permissionPhoneState,
-        ),
-        (
-          icon: Icons.location_on_outlined,
-          label: appLocalizations.permissionLocation,
-        ),
-        (
-          icon: Icons.location_history_outlined,
-          label: appLocalizations.permissionBackgroundLocation,
-        ),
+        if ((_missing & Permissions.READ_PHONE_STATE) != 0)
+          (
+            icon: Icons.perm_phone_msg_outlined,
+            label: appLocalizations.permissionPhoneState,
+          ),
+        if ((_missing & Permissions.ACCESS_FINE_LOCATION) != 0)
+          (
+            icon: Icons.location_on_outlined,
+            label: appLocalizations.permissionLocation,
+          ),
+        if ((_missing & Permissions.ACCESS_BACKGROUND_LOCATION) != 0)
+          (
+            icon: Icons.location_history_outlined,
+            label: appLocalizations.permissionBackgroundLocation,
+          ),
       ];
 
       return Scaffold(
@@ -205,19 +224,24 @@ class _PermsState extends State<Perms> with WidgetsBindingObserver {
                     width: double.infinity,
                     child: FilledButton(
                       onPressed: () async {
-                        await HapticService().triggerHaptic(
+                        HapticService().triggerHaptic(
                           HapticType.light,
                           context,
                         );
 
-                        await _requestPermissions();
-                        await _checkPermissions();
+                        if (mounted) await _requestPermissions();
                       },
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(56),
                       ),
                       child: Text(appLocalizations.allow),
                     ),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.settings_outlined),
+                    label: Text(appLocalizations.navSettings),
+                    onPressed: () =>
+                        platform.invokeMethod<void>("openAppSettings"),
                   ),
                 ],
               ),
@@ -251,18 +275,8 @@ class _PermsState extends State<Perms> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if ((hasPermissions == null || hasPermissions == false) &&
-        state == AppLifecycleState.resumed) {
-      setState(() => isRefreshing = true);
-
-      Future.delayed(const Duration(seconds: 2), () async {
-        if (mounted) {
-          await _requestPermissions();
-          await _checkPermissions();
-
-          setState(() => isRefreshing = false);
-        }
-      });
+    if (state == AppLifecycleState.resumed) {
+      _checkPermissions();
     }
   }
 }

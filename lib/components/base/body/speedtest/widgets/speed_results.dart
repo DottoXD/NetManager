@@ -60,14 +60,14 @@ class SpeedResults extends StatelessWidget {
                   Row(
                     children: [
                       ResultsColumn(
-                        label: "DOWNLOAD",
+                        label: AppLocalizations.of(context)!.speedtestDownload,
                         value: downloadResult,
                         icon: Icons.south_outlined,
                         color: Theme.of(context).colorScheme.primary,
                         unitIndex: unitIndex,
                       ),
                       ResultsColumn(
-                        label: "UPLOAD",
+                        label: AppLocalizations.of(context)!.speedtestUpload,
                         value: uploadResult,
                         icon: Icons.north_outlined,
                         color: Theme.of(context).colorScheme.tertiary,

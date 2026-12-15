@@ -337,11 +337,4 @@ public class MainActivity extends FlutterActivity {
 
         wearHandler.onPause();
     }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
-            @NonNull int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        Permissions.handleResult(this, requestCode, permissions, grantResults);
-    }
 }

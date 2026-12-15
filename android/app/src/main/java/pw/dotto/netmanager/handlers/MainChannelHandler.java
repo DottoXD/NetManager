@@ -33,6 +33,8 @@ import pw.dotto.netmanager.core.notifications.Service;
 import pw.dotto.netmanager.fetchers.Location;
 import pw.dotto.netmanager.fetchers.Sensors;
 import pw.dotto.netmanager.MainActivity;
+import pw.dotto.netmanager.updates.Updates;
+import pw.dotto.netmanager.updates.UpdateJob;
 import pw.dotto.netmanager.speedtest.Client;
 import pw.dotto.netmanager.storage.StorageHandler;
 import pw.dotto.netmanager.speedtest.Scheduler;
@@ -84,6 +86,10 @@ public class MainChannelHandler implements MethodChannel.MethodCallHandler {
                 else
                     Permissions.request(activity);
                 result.success(null);
+                break;
+
+            case "openAppSettings":
+                openActivity(result, "APP_SETTINGS", () -> Permissions.openAppSettings(activity));
                 break;
 
             case "openRadioInfo":
@@ -140,6 +146,17 @@ public class MainChannelHandler implements MethodChannel.MethodCallHandler {
                     break;
                 }
                 result.success(activity.getGson().toJson(sensors.getAccelerometerData()));
+                break;
+
+            case "latestRelease":
+                Updates.run(activity, null, result);
+                break;
+            case "installRelease":
+                Updates.run(activity, call.argument("tag"), result);
+                break;
+            case "dailyReleaseCheck":
+                result.success(UpdateJob.configure(activity, Boolean.TRUE.equals(call.argument("enabled")),
+                        call.argument("label")));
                 break;
 
             case "getVersion":

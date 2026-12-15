@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <application>
+        <service android:name="pw.dotto.netmanager.updates.UpdateJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+    </application>
     <instrumentation
         android:name="pw.dotto.netmanager.core.shizuku.CarrierConfigInstrumentation"
         android:targetPackage="${applicationId}"

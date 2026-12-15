@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'server_lookup.dart';
+
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -9,6 +12,7 @@ import 'package:netmanager/components/base/body/speedtest/widgets/quality_metric
 import 'package:netmanager/components/base/body/speedtest/widgets/speed_results.dart';
 import 'package:netmanager/components/dialogs/error.dart';
 import 'package:netmanager/components/dialogs/speedtest/schedule_test.dart';
+import 'package:netmanager/components/dialogs/speedtest/data_warning.dart';
 import 'package:netmanager/components/modals/server_modal.dart';
 import 'package:netmanager/components/modals/speedtest_history_modal.dart';
 import 'package:netmanager/database/speedtest_database.dart';
@@ -75,18 +79,9 @@ class _SpeedtestBodyState extends State<SpeedtestBody> {
   );
 
   List<dynamic> _servers = [];
-  int _fetchServersRetries = 0;
+
   bool _dialogOpen = false;
   Timer? _serverUrlDebounce;
-
-  String _getSpeedtestServer() {
-    String url = widget.speedtestInstanceUrlNotifier.value.trim();
-
-    if (url.endsWith("/")) {
-      url = url.substring(0, url.length - 1);
-    }
-    return url;
-  }
 
   @override
   void initState() {
@@ -192,6 +187,7 @@ class _SpeedtestBodyState extends State<SpeedtestBody> {
 
   @override
   void dispose() {
+    _cancelLookup();
     _canShareResultNotifier.dispose();
     _selectedServerNotifier.dispose();
     _metricsNotifier.dispose();
@@ -205,9 +201,12 @@ class _SpeedtestBodyState extends State<SpeedtestBody> {
   }
 
   void _onServerUrlChanged() {
+    _cancelLookup();
+    _serversLoadingNotifier.value = false;
+    _servers = [];
+    _selectedServerNotifier.value = null;
     _serverUrlDebounce?.cancel();
     _serverUrlDebounce = Timer(const Duration(milliseconds: 1000), () {
-      _fetchServersRetries = 0;
       _fetchServers();
     });
   }
@@ -358,252 +357,171 @@ class _SpeedtestBodyState extends State<SpeedtestBody> {
     );
   }
 
-  Future<void> _fetchServers() async {
-    final int backend = widget.speedtestBackendNotifier.value;
-    final String instanceUrl = widget.speedtestInstanceUrlNotifier.value.trim();
-
-    if (backend == 0) {
-      if (instanceUrl.isEmpty) {
-        _serversLoadingNotifier.value = false;
-
-        setState(() {
-          _servers = [];
-          _selectedServerNotifier.value = null;
-        });
-
-        _showErrorDialog(_appLocalizations.speedtestNoServerConfigured);
-
-        return;
-      }
-
-      final parts = instanceUrl.split(";");
-      final String dlUrl = parts[0].trim();
-      final String ulUrl = parts.length > 1 ? parts[1].trim() : "";
-
-      if (dlUrl.isEmpty || ulUrl.isEmpty) {
-        _serversLoadingNotifier.value = false;
-
-        setState(() {
-          _servers = [];
-          _selectedServerNotifier.value = null;
-        });
-
-        _showErrorDialog(_appLocalizations.speedtestNoServerConfigured);
-
-        return;
-      }
-
-      final Uri? uri = Uri.tryParse(dlUrl);
-      final String domain = (uri != null && uri.host.isNotEmpty)
-          ? uri.host
-          : dlUrl;
-
-      final customServer = {
-        "name": domain,
-        "server": "",
-        "pingURL": dlUrl,
-        "dlURL": dlUrl,
-        "ulURL": ulUrl,
-        "isCustom": true,
-      };
-
-      if (mounted) {
-        setState(() {
-          _servers = [customServer];
-          _selectedServerNotifier.value = customServer;
-          _serversLoadingNotifier.value = false;
-        });
-      }
-
-      return;
-    }
-
-    if (backend == 2) {
-      String baseUrl = _getSpeedtestServer();
-      if (baseUrl.isEmpty) {
-        _serversLoadingNotifier.value = false;
-
-        setState(() {
-          _servers = [];
-          _selectedServerNotifier.value = null;
-        });
-
-        _showErrorDialog(_appLocalizations.speedtestNoServerConfigured);
-
-        return;
-      }
-
-      if (!baseUrl.startsWith("http://")) baseUrl = "https://$baseUrl";
-
-      final ostServer = {
-        "name": "OpenSpeedTest",
-        "server": baseUrl,
-        "pingURL": "/empty",
-        "dlURL": "/downloading",
-        "ulURL": "/upload",
-        "isOpenSpeedTest": true,
-      };
-
-      if (mounted) {
-        setState(() {
-          _servers = [ostServer];
-          _selectedServerNotifier.value = ostServer;
-          _serversLoadingNotifier.value = false;
-        });
-      }
-
-      return;
-    }
-
-    if (_getSpeedtestServer().isEmpty) {
-      _serversLoadingNotifier.value = false;
-
-      setState(() {
-        _servers = [];
-        _selectedServerNotifier.value = null;
-      });
-
-      _showErrorDialog(_appLocalizations.speedtestNoServerConfigured);
-      return;
-    }
-
-    _serversLoadingNotifier.value = true;
-    String primaryUrl = "${_getSpeedtestServer()}/server-list.json";
-    String fallbackUrl = "${_getSpeedtestServer()}/backend-servers/servers.php";
-
-    bool success = false;
-    try {
-      final response = await http
-          .get(Uri.parse(primaryUrl))
-          .timeout(const Duration(milliseconds: 2000));
-
-      if (response.statusCode == 200) {
-        _updateServers(response.body);
-
-        success = true;
-      }
-    } catch (_) {}
-
-    if (!success) {
-      try {
-        final fallbackResponse = await http
-            .get(Uri.parse(fallbackUrl))
-            .timeout(const Duration(milliseconds: 2000));
-        if (fallbackResponse.statusCode == 200) {
-          _updateServers(fallbackResponse.body);
-        } else {
-          throw Exception(_appLocalizations.speedtestServerUnreachable);
-        }
-      } catch (_) {
-        _fetchServersRetries++;
-        Future.delayed(const Duration(milliseconds: 2000)).then((val) {
-          if (mounted) {
-            if (_fetchServersRetries >= 3) {
-              _showErrorDialog(
-                "${_appLocalizations.speedtest}: ${_appLocalizations.speedtestServerUnreachable}",
-              );
-            } else {
-              _fetchServers();
-            }
-          }
-        });
-      }
-    }
+  http.Client? _lookup;
+  void _cancelLookup() {
+    _lookup?.close();
+    _lookup = null;
   }
 
-  void _updateServers(String body) async {
+  Future<void> _configureServer({
+    bool failed = false,
+    String? attempted,
+  }) async {
+    if (!mounted || _dialogOpen || widget.testRunningNotifier.value) return;
+    _dialogOpen = true;
+    final l = _appLocalizations;
+    final backend = widget.speedtestBackendNotifier.value;
+    var url = attempted ?? widget.speedtestInstanceUrlNotifier.value.trim();
+    final form = GlobalKey<FormState>();
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text(l.speedtestConfigure),
+        content: Form(
+          key: form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (failed) Text(l.speedtestServerUnreachable),
+              if (backend == 1) ...[
+                const Text('LibreSpeed · https://librespeed.org'),
+                FilledButton.tonal(
+                  onPressed: () => Navigator.pop(ctx, defaultSpeedtestServer),
+                  child: Text(l.speedtestRecommended),
+                ),
+              ],
+              TextFormField(
+                initialValue: url,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                  labelText: l.settingsSpeedInstanceTitle,
+                  hintText: backend == 0 ? 'https://…;https://…' : 'https://…',
+                ),
+                onChanged: (s) => url = s.trim(),
+                validator: (s) {
+                  final parts = (s ?? '').split(';');
+                  return parts.length == (backend == 0 ? 2 : 1) &&
+                          parts.every((part) => validServerUrl(part.trim()))
+                      ? null
+                      : (backend == 0 ? 'https://…;https://…' : 'https://…');
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l.cancel),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) Navigator.pop(ctx, url);
+            },
+            child: Text(l.speedtestCheck),
+          ),
+        ],
+      ),
+    );
+    _dialogOpen = false;
+    if (!mounted ||
+        choice == null ||
+        backend != widget.speedtestBackendNotifier.value) {
+      return;
+    }
+    await _fetchServers(candidate: choice);
+  }
+
+  Future<void> _fetchServers({String? candidate}) async {
+    if (!mounted || widget.testRunningNotifier.value) return;
+    _serverUrlDebounce?.cancel();
+    _cancelLookup();
+    final backend = widget.speedtestBackendNotifier.value;
+    final raw = candidate ?? widget.speedtestInstanceUrlNotifier.value.trim();
+    final base = raw.endsWith('/') ? raw.substring(0, raw.length - 1) : raw;
+    if (candidate == null) {
+      _servers = [];
+      _selectedServerNotifier.value = null;
+    }
+    if (base.isEmpty) {
+      _serversLoadingNotifier.value = false;
+      return;
+    }
+    final client = http.Client();
+    _lookup = client;
+    bool current() => mounted && identical(_lookup, client);
+    _serversLoadingNotifier.value = true;
+    List<Map<String, dynamic>> found = [];
     try {
-      final List<dynamic> data = json.decode(body);
-
-      if (data.isNotEmpty) {
-        if (!widget.testRunningNotifier.value && mounted) {
-          setState(() {
-            _servers = data;
-            _selectedServerNotifier.value = _servers[0];
-          });
+      if (backend == 1) {
+        found = await findServers(client, base, current);
+      } else {
+        final parts = raw.split(';').map((s) => s.trim()).toList();
+        if (backend == 0 &&
+            parts.length == 2 &&
+            parts.every((s) => s.isNotEmpty)) {
+          found = [
+            {
+              'name': Uri.tryParse(parts.first)?.host ?? parts.first,
+              'server': '',
+              'pingURL': parts.first,
+              'dlURL': parts.first,
+              'ulURL': parts.last,
+              'isCustom': true,
+            },
+          ];
+        } else if (backend == 2) {
+          final host = base.contains('://') ? base : 'https://$base';
+          found = [
+            {
+              'name': 'OpenSpeedTest',
+              'server': host,
+              'pingURL': '/empty',
+              'dlURL': '/downloading',
+              'ulURL': '/upload',
+              'isOpenSpeedTest': true,
+            },
+          ];
         }
-
-        final List<Map<String, dynamic>> validResults = [];
-
-        for (int i = 0; i < data.length; i += 5) {
-          final int end = i + 5 > data.length ? data.length : i + 5;
-          final List<dynamic> chunk = data.sublist(i, end);
-
-          final List<Future<Map<String, dynamic>?>> chunkFutureServers = chunk
-              .map((server) async {
-                String serverUrl = server["server"] ?? "";
-                if (serverUrl.isEmpty) return null;
-
-                if (!serverUrl.endsWith('/')) serverUrl += '/';
-                if (serverUrl.startsWith("//")) serverUrl = "https:$serverUrl";
-
-                serverUrl += server["dlURL"];
-
-                try {
-                  final stopwatch = Stopwatch()..start();
-                  final response = await http
-                      .head(Uri.parse(serverUrl))
-                      .timeout(const Duration(milliseconds: 1000));
-
-                  stopwatch.stop();
-
-                  if (response.statusCode >= 200 && response.statusCode < 300) {
-                    return {
-                      "server": server,
-                      "latency": stopwatch.elapsedMilliseconds,
-                    };
-                  }
-                } catch (_) {}
-                return null;
-              })
-              .toList();
-
-          final chunkResults = await Future.wait(chunkFutureServers);
-          for (final result in chunkResults) {
-            if (result != null) validResults.add(result);
-          }
-        }
-
-        validResults.sort(
-          (a, b) => (a["latency"] as int).compareTo(b["latency"] as int),
-        );
-
-        final List<dynamic> sortedServers = validResults
-            .map((result) => result["server"])
-            .toList();
-
-        if (sortedServers.isEmpty) {
-          _fetchServersRetries++;
-          throw Exception(_appLocalizations.noSpeedtestServers);
-        } else {
-          _fetchServersRetries = 0;
-        }
-
-        if (mounted) {
-          setState(() {
-            _servers = sortedServers;
-
-            if (!widget.testRunningNotifier.value) {
-              _selectedServerNotifier.value = _servers.isNotEmpty
-                  ? _servers[0]
-                  : null;
-            }
-
-            _serversLoadingNotifier.value = false;
-          });
+        if (candidate != null && found.isNotEmpty) {
+          final ping = backend == 0 ? parts.first : '$base/empty';
+          if (await probeServer(client, Uri.parse(ping)) == null) found = [];
         }
       }
-    } catch (e) {
-      _serversLoadingNotifier.value = false;
-      Future.delayed(const Duration(seconds: 2)).then((val) {
-        if (mounted) {
-          if (_fetchServersRetries >= 3) {
-            _showErrorDialog(_appLocalizations.speedtestServerUnreachable);
-          } else {
-            _fetchServers();
-          }
+      if (!current()) return;
+      if (found.isNotEmpty) {
+        if (candidate != null) {
+          await sharedPreferences.setString('speedtestInstance', candidate);
+          if (!mounted || !current()) return;
+          widget.speedtestInstanceUrlNotifier.removeListener(
+            _onServerUrlChanged,
+          );
+          widget.speedtestInstanceUrlNotifier.value = candidate;
+          widget.speedtestInstanceUrlNotifier.addListener(_onServerUrlChanged);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '${_appLocalizations.speedtestConnected} · ${found.first["name"]}',
+              ),
+            ),
+          );
         }
-      });
+        setState(() {
+          _servers = found;
+          _selectedServerNotifier.value = found.first;
+        });
+      }
+    } finally {
+      if (current()) {
+        _serversLoadingNotifier.value = false;
+        _cancelLookup();
+      }
+    }
+    if (mounted && found.isEmpty && candidate != null) {
+      _configureServer(failed: true, attempted: candidate);
     }
   }
 
@@ -627,7 +545,11 @@ class _SpeedtestBodyState extends State<SpeedtestBody> {
     } else {
       final server = _selectedServerNotifier.value;
 
-      if (server == null) return;
+      if (_serversLoadingNotifier.value) return;
+      if (server == null) {
+        _configureServer();
+        return;
+      }
 
       String serverName;
       String pingUrl, dlUrl, ulUrl;
@@ -678,10 +600,25 @@ class _SpeedtestBodyState extends State<SpeedtestBody> {
     }
   }
 
-  void _startTest() {
+  Future<void> _startTest() async {
+    if (!mounted || _dialogOpen || widget.testRunningNotifier.value) return;
     final server = _selectedServerNotifier.value;
-    if (server == null) return;
+    if (_serversLoadingNotifier.value) return;
+    if (server == null) {
+      _configureServer();
+      return;
+    }
 
+    _dialogOpen = true;
+    final confirmed = await confirmMobileData(context);
+    _dialogOpen = false;
+    if (!mounted ||
+        !confirmed ||
+        widget.testRunningNotifier.value ||
+        _serversLoadingNotifier.value ||
+        server != _selectedServerNotifier.value) {
+      return;
+    }
     _metricsNotifier.value = SpeedtestMetrics(stage: TestStage.LATENCY);
     widget.testRunningNotifier.value = true;
     _canShareResultNotifier.value = false;
@@ -877,6 +814,14 @@ class _SpeedtestBodyState extends State<SpeedtestBody> {
                                                         );
                                                       }
                                                     }
+                                                  : selectedServer == null &&
+                                                        !isRunning
+                                                  ? () {
+                                                      if (!_serversLoadingNotifier
+                                                          .value) {
+                                                        _configureServer();
+                                                      }
+                                                    }
                                                   : null,
                                               icon: const Icon(
                                                 Icons.dns_outlined,
@@ -901,6 +846,23 @@ class _SpeedtestBodyState extends State<SpeedtestBody> {
                                               ),
                                             ),
                                           ),
+                                          if (!isRunning)
+                                            ValueListenableBuilder(
+                                              valueListenable:
+                                                  _serversLoadingNotifier,
+                                              builder: (context, busy, child) =>
+                                                  IconButton(
+                                                    tooltip: _appLocalizations
+                                                        .speedtestConfigure,
+                                                    onPressed: busy
+                                                        ? null
+                                                        : () =>
+                                                              _configureServer(),
+                                                    icon: const Icon(
+                                                      Icons.settings_outlined,
+                                                    ),
+                                                  ),
+                                            ),
                                           ValueListenableBuilder(
                                             valueListenable:
                                                 _canShareResultNotifier,
