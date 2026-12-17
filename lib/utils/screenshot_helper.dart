@@ -13,6 +13,8 @@ class ScreenshotHelper {
     required GlobalKey captureKey,
     required MethodChannel platform,
   }) async {
+    final AppLocalizations appLocalizations = AppLocalizations.of(context)!;
+
     try {
       final dir = await getTemporaryDirectory();
 
@@ -38,16 +40,29 @@ class ScreenshotHelper {
       );
       await file.writeAsBytes(pngBytes);
 
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text("Screenshot saved at: ${file.path}"),
-            showCloseIcon: true,
-          ),
-        );
-      }
+      try {
+        await platform.invokeMethod("share", {"path": file.path});
 
-      await platform.invokeMethod("share", {"path": file.path});
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(appLocalizations.screenshotSaved(file.path)),
+              showCloseIcon: true,
+            ),
+          );
+        }
+      } on PlatformException catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                "${appLocalizations.shareFileError} (${e.message ?? e.code}).",
+              ),
+              showCloseIcon: true,
+            ),
+          );
+        }
+      }
     } catch (e) {
       if (context.mounted) {
         await platform.invokeMethod<bool>("showToast", {

@@ -9,6 +9,8 @@ import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.location.LocationManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
 import android.util.Rational;
@@ -20,6 +22,8 @@ import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
@@ -55,6 +59,12 @@ import rikka.shizuku.Shizuku;
  */
 public class MainChannelHandler implements MethodChannel.MethodCallHandler {
     private final WeakReference<MainActivity> activityReference;
+    private static final ExecutorService TELEPHONY_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "netmanager-telephony");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     public MainChannelHandler(MainActivity activity) {
         activityReference = new WeakReference<>(activity);
@@ -255,6 +265,45 @@ public class MainChannelHandler implements MethodChannel.MethodCallHandler {
         int selectedSim = activity.getSelectedSim();
 
         switch (call.method) {
+            case "getTopBarSnapshot":
+                final int simId = selectedSim;
+                final Context appContext = activity.getApplicationContext();
+
+                TELEPHONY_EXECUTOR.execute(() -> {
+                    try {
+                        if (!Permissions.check(appContext, Permissions.READ_PHONE_STATE)) {
+                            mainHandler.post(() -> result.error("BACKEND_PERMISSIONS",
+                                    "The app is missing the READ_PHONE_STATE permission.", null));
+                            return;
+                        }
+
+                        Map<String, Object> snapshot = new HashMap<>();
+
+                        snapshot.put("carrier", core.getSimCarrier(simId));
+                        snapshot.put("plmn", core.getPlmn(simId));
+
+                        int gen = core.getSimNetworkGen(simId);
+                        if (core.getNsaStatus(simId)) {
+                            gen = 5;
+                        }
+
+                        snapshot.put("networkGen", gen);
+                        snapshot.put("emergencyOnly", core.getEmergencyStatus(simId));
+                        snapshot.put("simCount", core.getSimCount());
+
+                        mainHandler.post(() -> result.success(snapshot));
+
+                    } catch (SecurityException e) {
+                        mainHandler.post(
+                                () -> result.error("BACKEND_PERMISSIONS",
+                                        "The app is missing some required permissions.", null));
+                    } catch (Exception e) {
+                        mainHandler.post(
+                                () -> result.error("BACKEND_CORE", "Unable to retrieve network information.", null));
+                    }
+                });
+                break;
+
             case "getOperator":
                 String operator = core.getSimOperator(selectedSim);
                 if ("NetManager".equals(operator))
@@ -374,7 +423,7 @@ public class MainChannelHandler implements MethodChannel.MethodCallHandler {
 
             case "checkShizuku": {
                 WeakReference<MainActivity> activityReference = this.activityReference;
-                
+
                 new Thread(() -> {
                     int status;
 
@@ -393,7 +442,8 @@ public class MainChannelHandler implements MethodChannel.MethodCallHandler {
                             DebugLogger.add("Shizuku status: shell session is available (execution UID 2000).");
                         }
                     } catch (Throwable error) {
-                        DebugLogger.add("Shizuku status check failed: " + error.getClass().getSimpleName() + ": " + error.getMessage() + ".");
+                        DebugLogger.add("Shizuku status check failed: " + error.getClass().getSimpleName() + ": "
+                                + error.getMessage() + ".");
                         status = 3;
                     }
 
@@ -454,20 +504,42 @@ public class MainChannelHandler implements MethodChannel.MethodCallHandler {
 
     private static void handleShare(MainActivity activity, MethodCall call, MethodChannel.Result result) {
         String path = call.argument("path");
+
         if (path == null) {
             result.error("BACKEND_SHARE", "Path is null.", null);
             return;
         }
 
-        if (path.endsWith(".txt"))
-            FileManager.shareFile(activity, path, "text/plain", "Share logs");
-        else if (path.endsWith(".csv"))
-            FileManager.shareFile(activity, path, "text/csv", "Share CSV Export");
-        else if (path.endsWith(".kml"))
-            FileManager.shareFile(activity, path, "application/vnd.google-earth.kml+xml", "Share KML Export");
-        else
-            FileManager.shareFile(activity, path, "image/png", "Share image");
-        result.success(null);
+        String mimeType;
+        String title;
+
+        if (path.endsWith(".txt")) {
+            mimeType = "text/plain";
+            title = "Share logs";
+        } else if (path.endsWith(".csv")) {
+            mimeType = "text/csv";
+            title = "Share CSV Export";
+        } else if (path.endsWith(".kml")) {
+            mimeType = "application/vnd.google-earth.kml+xml";
+            title = "Share KML Export";
+        } else {
+            mimeType = "image/png";
+            title = "Share image";
+        }
+
+        try {
+            boolean opened = FileManager.shareFile(activity, path, mimeType, title);
+
+            if (!opened) {
+                result.error("BACKEND_SHARE_UNAVAILABLE", "An error occured when trying to open the sharing interface.",
+                        null);
+                return;
+            }
+
+            result.success(null);
+        } catch (Exception e) {
+            result.error("BACKEND_SHARE", "Could not share the file: " + e.getMessage() + ".", null);
+        }
     }
 
     private static void sendNotification(MainActivity activity, MethodChannel.Result result) {
@@ -554,10 +626,8 @@ public class MainChannelHandler implements MethodChannel.MethodCallHandler {
             MainActivity activity,
             MethodCall call,
             MethodChannel.Result result,
-            int selectedSim
-    ) {
-        pw.dotto.netmanager.recording.Service serviceInstance =
-                pw.dotto.netmanager.recording.Service.getInstance();
+            int selectedSim) {
+        pw.dotto.netmanager.recording.Service serviceInstance = pw.dotto.netmanager.recording.Service.getInstance();
 
         if (serviceInstance == null) {
             result.success(null);
@@ -572,8 +642,7 @@ public class MainChannelHandler implements MethodChannel.MethodCallHandler {
 
         serviceInstance.getRecordedDataJson(
                 targetSlot,
-                result::success
-        );
+                result::success);
     }
 
     private static void handleDebugReport(MainActivity activity, MethodChannel.Result result, Manager core,

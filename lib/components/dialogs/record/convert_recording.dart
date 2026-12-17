@@ -109,15 +109,28 @@ class ConvertRecording extends StatelessWidget {
           final File outFile = File(savePath);
           await outFile.writeAsString(content);
 
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(appLocalizations.exportFormatSaved(savePath)),
-              ),
-            );
-          }
+          try {
+            await platform.invokeMethod("share", {"path": savePath});
 
-          await platform.invokeMethod("share", {"path": savePath});
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(appLocalizations.exportFormatSaved(savePath)),
+                ),
+              );
+            }
+          } on PlatformException catch (e) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    "${appLocalizations.shareFileError} (${e.message ?? e.code}).",
+                  ),
+                  showCloseIcon: true,
+                ),
+              );
+            }
+          }
         } catch (e) {
           if (context.mounted) {
             await platform.invokeMethod<bool>("showToast", {

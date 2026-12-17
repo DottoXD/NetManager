@@ -51,7 +51,7 @@ class TopBar extends StatefulWidget implements PreferredSizeWidget {
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
 }
 
-class _TopBarState extends State<TopBar> {
+class _TopBarState extends State<TopBar> with WidgetsBindingObserver {
   late MethodChannel platform;
   late SharedPreferences sharedPreferences;
   late ValueNotifier<int> platformSignalNotifier;
@@ -63,13 +63,15 @@ class _TopBarState extends State<TopBar> {
   late ValueNotifier<bool> advancedModeToggleNotifier;
   late ValueNotifier<bool> toggleAdvancedModeAutomaticallyNotifier;
 
-  late Timer _timer;
+  Timer? _timer;
   String _carrier = "Unknown";
   String _plmn = "00000";
   int _gen = 0;
   bool _isEmergency = false;
   int _simCount = 0;
   bool _isLoading = true;
+  bool _isUpdating = false;
+  bool _isAppResumed = true;
 
   @override
   void initState() {
@@ -85,6 +87,8 @@ class _TopBarState extends State<TopBar> {
     advancedModeToggleNotifier = widget.advancedModeToggleNotifier;
     toggleAdvancedModeAutomaticallyNotifier =
         widget.toggleAdvancedModeAutomaticallyNotifier;
+
+    WidgetsBinding.instance.addObserver(this);
 
     platformSignalNotifier.addListener(_restartTimer);
     speedtestRunningNotifier.addListener(_onSpeedtestRunningChanged);
@@ -102,9 +106,25 @@ class _TopBarState extends State<TopBar> {
     widget.platformSignalNotifier.removeListener(_restartTimer);
     widget.speedtestRunningNotifier.removeListener(_onSpeedtestRunningChanged);
 
-    _timer.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
 
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _isAppResumed = false;
+
+      _timer?.cancel();
+      _timer = null;
+
+      return;
+    }
+
+    _isAppResumed = true;
+    _restartTimer();
   }
 
   Future<void> _configure() async {
@@ -126,36 +146,46 @@ class _TopBarState extends State<TopBar> {
   }
 
   Future<void> update() async {
-    if (isPipActiveNotifier.value) {
-      await _configure();
+    if (_isUpdating || !mounted) {
       return;
     }
 
-    try {
-      _carrier =
-          (await platform.invokeMethod<String>("getCarrier")) ?? "Unknown";
-      _plmn = (await platform.invokeMethod<String>("getPlmn")) ?? "00000";
-      _gen = await platform.invokeMethod<int>("getNetworkGen") ?? -1;
-      _isEmergency =
-          await platform.invokeMethod<bool>("getEmergencyOnly") ?? false;
-      final count = await platform.invokeMethod<int>("getSimCount") ?? 0;
+    _isUpdating = true;
 
-      if (!mounted) return;
+    try {
+      if (isPipActiveNotifier.value) {
+        await _configure();
+        return;
+      }
+
+      final snapshot = await platform.invokeMapMethod<String, dynamic>(
+        "getTopBarSnapshot",
+      );
+
+      if (!mounted || snapshot == null) {
+        return;
+      }
 
       setState(() {
-        _carrier;
-        _plmn;
-        _gen;
-        _isEmergency;
-        _simCount = count;
+        _carrier = snapshot["carrier"] as String? ?? "Unknown";
+        _plmn = snapshot["plmn"] as String? ?? "00000";
+        _gen = (snapshot["networkGen"] as num?)?.toInt() ?? -1;
+        _isEmergency = snapshot["emergencyOnly"] as bool? ?? false;
+        _simCount = (snapshot["simCount"] as num?)?.toInt() ?? 0;
         _isLoading = false;
       });
     } on PlatformException catch (e) {
+      if (e.code == "BACKEND_PERMISSIONS") {
+        return;
+      }
+
       await Sentry.captureException(
         e,
         stackTrace: e.stacktrace,
         message: SentryMessage(e.message ?? ""),
       );
+    } finally {
+      _isUpdating = false;
     }
   }
 
@@ -537,15 +567,28 @@ class _TopBarState extends State<TopBar> {
   }
 
   void _startTimer() {
-    update();
+    _timer?.cancel();
+
+    if (!mounted || !_isAppResumed) {
+      return;
+    }
+
+    unawaited(update());
 
     final interval = sharedPreferences.getInt("updateInterval") ?? 3;
 
-    _timer = Timer.periodic(Duration(seconds: interval), (Timer t) => update());
+    _timer = Timer.periodic(Duration(seconds: interval), (Timer t) {
+      if (_isUpdating || !_isAppResumed) {
+        return;
+      }
+
+      unawaited(update());
+    });
   }
 
   void _restartTimer() {
-    if (_timer.isActive) _timer.cancel();
+    if (!_isAppResumed) return;
+
     _startTimer();
   }
 }

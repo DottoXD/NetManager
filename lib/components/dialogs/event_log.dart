@@ -100,15 +100,28 @@ class EventLogDialog extends StatelessWidget {
     final content = events.join("\n");
     await file.writeAsString(content);
 
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(appLocalizations.eventLogsSaved(file.path)),
-          showCloseIcon: true,
-        ),
-      );
-    }
+    try {
+      await platform.invokeMethod("share", {"path": file.path});
 
-    await platform.invokeMethod("share", {"path": file.path});
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(appLocalizations.eventLogsSaved(file.path)),
+            showCloseIcon: true,
+          ),
+        );
+      }
+    } on PlatformException catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              "${appLocalizations.shareFileError} (${e.message ?? e.code}).",
+            ),
+            showCloseIcon: true,
+          ),
+        );
+      }
+    }
   }
 }

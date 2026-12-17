@@ -39,6 +39,7 @@ class _PermsState extends State<Perms> with WidgetsBindingObserver {
   bool? hasPermissions;
   bool isRefreshing = false;
   bool _showOnboarding = true;
+  bool _permissionRefreshInProgress = false;
 
   static const int _requiredPerms =
       Permissions.READ_PHONE_STATE |
@@ -76,6 +77,30 @@ class _PermsState extends State<Perms> with WidgetsBindingObserver {
         });
       }
     });
+  }
+
+  Future<void> _refreshPermissions() async {
+    if (!mounted || _permissionRefreshInProgress) {
+      return;
+    }
+
+    _permissionRefreshInProgress = true;
+
+    setState(() {
+      isRefreshing = true;
+    });
+
+    try {
+      await _checkPermissions();
+    } finally {
+      _permissionRefreshInProgress = false;
+
+      if (mounted) {
+        setState(() {
+          isRefreshing = false;
+        });
+      }
+    }
   }
 
   @override
@@ -251,18 +276,10 @@ class _PermsState extends State<Perms> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if ((hasPermissions == null || hasPermissions == false) &&
-        state == AppLifecycleState.resumed) {
-      setState(() => isRefreshing = true);
-
-      Future.delayed(const Duration(seconds: 2), () async {
-        if (mounted) {
-          await _requestPermissions();
-          await _checkPermissions();
-
-          setState(() => isRefreshing = false);
-        }
-      });
+    if (state != AppLifecycleState.resumed) {
+      return;
     }
+
+    _refreshPermissions();
   }
 }

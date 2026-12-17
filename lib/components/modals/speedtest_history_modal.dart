@@ -280,8 +280,7 @@ class _SpeedtestHistoryModalState extends State<SpeedtestHistoryModal> {
   Future<void> _exportHistory() async {
     final appLocalizations = AppLocalizations.of(context)!;
 
-    final List<SpeedtestHistoryResult> results =
-        await SpeedtestDatabase.fetchHistory();
+    final List<SpeedtestHistoryResult> results = await _speedtestResults;
 
     if (!mounted) return;
 

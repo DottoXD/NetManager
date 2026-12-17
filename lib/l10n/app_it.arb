@@ -770,5 +770,15 @@
   "networkLockTechnologyNr": "5G (NR)",
   "networkLockTechnologyLte": "4G (LTE)",
   "networkLockTechnologyWcdma": "3G (UMTS)",
-  "networkLockTechnologyGsm": "2G (GSM / CDMA)"
+  "networkLockTechnologyGsm": "2G (GSM / CDMA)",
+  "shareFileError": "Si è verificato un errore durante la condivisione del file.",
+  "screenshotSaved": "Screenshot salvato a: {path}",
+  "@screenshotSaved": {
+    "description": "A screenshot got saved.",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  }
 }

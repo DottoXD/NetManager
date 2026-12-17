@@ -4,3 +4,7 @@
 - Gli URLs dei tiles della mappa ora vengono validati per evitare errori/crash.
 - Risolto un crash correlato all'importazione di grandi database delle celle.
 - Risolto un problema di stabilità con le registrazioni dei drive test.
+- Risolti svariati bug.
+- La funzionalità di esportazione degli speed test è stata migliorata.
+- Svariate impostazioni della carrier config ora possono essere modificate sui dispositivi supportati con Shizuku.
+- Svariati miglioramenti delle prestazioni.

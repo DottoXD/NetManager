@@ -69,16 +69,29 @@ class DebugLogDialog extends StatelessWidget {
             final content = debugLogsList.join("\n");
             await file.writeAsString(content);
 
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(appLocalizations.debugLogsSaved(file.path)),
-                  showCloseIcon: true,
-                ),
-              );
-            }
+            try {
+              await platform.invokeMethod("share", {"path": file.path});
 
-            await platform.invokeMethod("share", {"path": file.path});
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(appLocalizations.debugLogsSaved(file.path)),
+                    showCloseIcon: true,
+                  ),
+                );
+              }
+            } on PlatformException catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      "${appLocalizations.shareFileError} (${e.message ?? e.code}).",
+                    ),
+                    showCloseIcon: true,
+                  ),
+                );
+              }
+            }
           },
           label: Text(appLocalizations.export),
           icon: const Icon(Icons.offline_share_outlined),

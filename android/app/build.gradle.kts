@@ -77,21 +77,26 @@ android {
     }
 
     signingConfigs {
-        create("release") {
-            if(keystorePropertiesFileExists) {
-                keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["keyPassword"] as String
-                storeFile = keystoreProperties["storeFile"]?.let { file(it) }
-                storePassword = keystoreProperties["storePassword"] as String
-            } else {
-                initWith(getByName("debug"))
+        if(keystorePropertiesFileExists) {
+            create("release") {
+                if(keystorePropertiesFileExists) {
+                    keyAlias = keystoreProperties["keyAlias"] as String
+                    keyPassword = keystoreProperties["keyPassword"] as String
+                    storeFile = keystoreProperties["storeFile"]?.let { file(it) }
+                    storePassword = keystoreProperties["storePassword"] as String
+                }
             }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            if(keystorePropertiesFileExists) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                signingConfig = null;
+            }
+            
             isMinifyEnabled = true
             isShrinkResources = true
             vcsInfo.include = false
