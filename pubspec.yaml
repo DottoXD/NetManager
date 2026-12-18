@@ -21,7 +21,7 @@ dependencies:
   http: 1.6.0
   intl: 0.20.3
   path_provider: 2.1.6
-  sqflite: 2.4.6
+  sqflite: 2.4.7
   flutter_localizations:
     sdk: flutter
   material_ui: 1.14.0
