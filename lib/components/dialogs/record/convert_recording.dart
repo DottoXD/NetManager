@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -6,10 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:netmanager/components/dialogs/error.dart';
 import 'package:netmanager/components/modals/record/record_modal.dart';
 import 'package:netmanager/l10n/app_localizations.dart';
-import 'package:netmanager/types/recording/recorded_data.dart';
 import 'package:netmanager/types/storage/storage_file.dart';
-import 'package:netmanager/utils/recording_export.dart';
 import 'package:netmanager/utils/storage_utils.dart';
+import 'package:netmanager/utils/recording_worker.dart';
 import 'package:path_provider/path_provider.dart';
 
 class ConvertRecording extends StatelessWidget {
@@ -27,15 +25,12 @@ class ConvertRecording extends StatelessWidget {
       subtitle: Text(appLocalizations.conversionDescription),
       onTap: () async {
         StorageFile? recordingFile;
-        RecordedData recordedData;
+        String? recordingJson;
 
         try {
           recordingFile = await StorageUtils.pickFile(["nmr"]);
           if (recordingFile == null) return;
-
-          final String content = await File(recordingFile.path).readAsString();
-          final Map<String, dynamic> jsonData = json.decode(content);
-          recordedData = RecordedData.fromJson(jsonData);
+          recordingJson = await File(recordingFile.path).readAsString();
         } catch (e) {
           if (context.mounted) {
             showDialog(
@@ -85,7 +80,9 @@ class ConvertRecording extends StatelessWidget {
           },
         );
 
-        if (format == null) return;
+        if (format == null) {
+          return;
+        }
 
         final String baseName = recordingFile.name
             .replaceAll(RegExp(r"\.nmr$", caseSensitive: false), "")
@@ -94,9 +91,12 @@ class ConvertRecording extends StatelessWidget {
         final String ext = format.name.toLowerCase();
 
         try {
-          final String content = format == ExportFormat.kml
-              ? recordedDataToKml(recordedData)
-              : recordedDataToCsv(recordedData);
+          final String content = await convertRecordingJsonInBackground(
+            recordingJson,
+            format.name,
+          );
+
+          if (!context.mounted) return;
 
           final dir = await getTemporaryDirectory();
           final exportFolder = Directory("${dir.path}/exports");

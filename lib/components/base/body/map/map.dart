@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/retry.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:netmanager/components/base/body/map/widgets/live_map.dart';
 import 'package:netmanager/components/dialogs/error.dart';
@@ -25,6 +27,7 @@ import 'package:netmanager/types/recording/recorded_data.dart';
 import 'package:netmanager/types/recording/record.dart';
 import 'package:netmanager/utils/map_utils.dart';
 import 'package:netmanager/utils/record_utils.dart';
+import 'package:netmanager/utils/recording_worker.dart';
 import 'package:netmanager/utils/simdata_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:latlong2/latlong.dart';
@@ -44,6 +47,7 @@ class MapBody extends StatefulWidget {
     super.key,
     this.onPositionButtonPressed,
     this.onRecordButtonPressed,
+    this.isActive = true,
   });
 
   final MethodChannel platform;
@@ -60,6 +64,7 @@ class MapBody extends StatefulWidget {
 
   final ValueSetter<VoidCallback>? onPositionButtonPressed;
   final ValueSetter<VoidCallback>? onRecordButtonPressed;
+  final bool isActive;
 
   @override
   State<MapBody> createState() => _MapBodyState();
@@ -74,19 +79,26 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
   late VoidCallback _updateIntervalListener;
 
   final MapController _mapController = MapController();
+  late http.Client _tileHttpClient;
+  late NetworkTileProvider _tileProvider;
   late AnimationController _animationController;
+  VoidCallback? _cameraAnimationListener;
   late AppLocalizations _appLocalizations;
 
   RecordedData? _activeReplayData;
-  List<Record> _liveRecords = [];
+  final ValueNotifier<List<Record>> _liveRecordsNotifier = ValueNotifier(
+    <Record>[],
+  );
   Record? _selectedRecord;
 
   Timer? _timer;
   Timer? _liveRecordTimer;
   LatLng? _currentLocation;
+  final ValueNotifier<LatLng?> _currentLocationNotifier = ValueNotifier(null);
   Timer? _mapLoadingDebounce;
 
   LatLng? _lastLocation;
+  LatLng? _lastSavedLocation;
   DateTime? _lastUpdateTime;
   double _speedKmh = 0.0;
 
@@ -148,6 +160,10 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
     sharedPreferences = widget.sharedPreferences;
     recordingActionNotifier = widget.recordingActionNotifier;
 
+    _tileHttpClient = RetryClient(http.Client());
+    _tileProvider = NetworkTileProvider(httpClient: _tileHttpClient);
+    _restoreLastMapLocation();
+
     widget.databaseCellsInMapNotifier.addListener(_onTowerSettingsChanged);
     widget.externalDatabaseNotifier.addListener(_onTowerSettingsChanged);
     widget.bearingLineNotifier.addListener(_onTowerSettingsChanged);
@@ -155,9 +171,12 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
 
     _updateIntervalListener = () {
       _cellTimer?.cancel();
-      startCellTimer();
       _timer?.cancel();
-      updateLocation();
+
+      if (widget.isActive && _initialised) {
+        startCellTimer();
+        updateLocation();
+      }
     };
 
     widget.updateIntervalNotifier.addListener(_updateIntervalListener);
@@ -182,7 +201,7 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
           updateLocation();
 
           _selectedRecord = null;
-          _liveRecords = [];
+          _liveRecordsNotifier.value = <Record>[];
         });
 
         if (mounted) recenterMap();
@@ -202,7 +221,7 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
 
             recenterMap();
             _selectedRecord = null;
-            _liveRecords = [];
+            _liveRecordsNotifier.value = <Record>[];
             _liveRecordTimer?.cancel();
             _liveRecordTimer = null;
           }
@@ -291,6 +310,7 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
               _cellTimer?.cancel();
             },
             onRecordingStarted: () {
+              if (mounted) setState(() {});
               liveRecordDataPoller();
             },
           );
@@ -308,16 +328,82 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
     widget.platformSignalNotifier.addListener(_signalListener);
   }
 
+  @override
+  void didUpdateWidget(covariant MapBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive == widget.isActive) return;
+
+    if (!widget.isActive) {
+      _timer?.cancel();
+      _timer = null;
+      _cellTimer?.cancel();
+      _cellTimer = null;
+      _liveRecordTimer?.cancel();
+      _liveRecordTimer = null;
+      _towerDebounce?.cancel();
+      _towerDebounce = null;
+
+      final animationListener = _cameraAnimationListener;
+      if (animationListener != null) {
+        _animationController.removeListener(animationListener);
+        _cameraAnimationListener = null;
+      }
+
+      _animationController.stop(canceled: false);
+      return;
+    }
+
+    if (!_initialised) return;
+
+    if (_activeReplayData == null) {
+      unawaited(setLocation(false));
+      updateLocation();
+      startCellTimer();
+    }
+
+    if (recordingActionNotifier.value && _activeReplayData == null) {
+      liveRecordDataPoller();
+    }
+
+    if (_isMapReady &&
+        widget.externalDatabaseNotifier.value &&
+        widget.databaseCellsInMapNotifier.value) {
+      checkAndLoadTowers(_mapController.camera.visibleBounds);
+    }
+  }
+
+  void _restoreLastMapLocation() {
+    final lat = sharedPreferences.getDouble("mapLastLatitude");
+    final lon = sharedPreferences.getDouble("mapLastLongitude");
+
+    if (lat == null || lon == null || !lat.isFinite || !lon.isFinite) {
+      return;
+    }
+
+    final cached = LatLng(lat, lon);
+    if (!cached.isValid) return;
+
+    _currentLocation = cached;
+    _lastSavedLocation = cached;
+    _currentLocationNotifier.value = cached;
+  }
+
+  Future<void> _saveLastMapLocation(LatLng location) async {
+    try {
+      await sharedPreferences.setDouble("mapLastLatitude", location.latitude);
+      await sharedPreferences.setDouble("mapLastLongitude", location.longitude);
+    } catch (_) {}
+  }
+
   void _lazyInit() {
     if (_initialised) return;
     _initialised = true;
 
-    setLocation(false);
-    _timer?.cancel();
-    updateLocation();
-
-    _cellTimer?.cancel();
-    startCellTimer();
+    if (widget.isActive) {
+      unawaited(setLocation(false));
+      updateLocation();
+      startCellTimer();
+    }
 
     _checkExistingRecording();
   }
@@ -329,16 +415,13 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
       final jsonStr = await platform.invokeMethod("getLiveRecording");
 
       if (jsonStr != null && jsonStr.toString().isNotEmpty) {
-        final Map<String, dynamic> parsedJson = json.decode(jsonStr);
-        final List<dynamic> recordsList = parsedJson["records"] ?? [];
-        final List<Record> existingRecords = recordsList
-            .whereType<Map<String, dynamic>>()
-            .map((item) => Record.fromJson(item))
-            .toList();
+        final existingRecords = await parseLiveRecordingRecordsInBackground(
+          jsonStr,
+        );
 
         if (mounted) {
+          _liveRecordsNotifier.value = existingRecords;
           setState(() {
-            _liveRecords = existingRecords;
             recordingActionNotifier.value = true;
           });
 
@@ -365,9 +448,12 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
     _cellTowersNotifier.removeListener(_onCellTowersChanged);
 
     _mapController.dispose();
+    _currentLocationNotifier.dispose();
     _animationController.dispose();
+    _tileHttpClient.close();
 
     _cellTowersNotifier.dispose();
+    _liveRecordsNotifier.dispose();
     _displayTitlesNotifier.dispose();
     _displayValuesNotifier.dispose();
     _mapOverlayNotifier.dispose();
@@ -382,13 +468,35 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
     if (_activeReplayData != null) return;
 
     try {
-      final String jsonString = await platform.invokeMethod("getLocation");
-      final List<dynamic> coordinates = json.decode(jsonString);
+      final String? jsonString = await platform.invokeMethod<String>(
+        "getLocation",
+      );
 
-      final lat = coordinates[0] as double;
-      final lon = coordinates[1] as double;
+      if (!mounted ||
+          !widget.isActive ||
+          jsonString == null ||
+          jsonString.trim().isEmpty) {
+        return;
+      }
 
-      LatLng newLocation = LatLng(lat, lon);
+      final decoded = json.decode(jsonString);
+      if (decoded is! List ||
+          decoded.length < 2 ||
+          decoded[0] is! num ||
+          decoded[1] is! num) {
+        return;
+      }
+
+      final lat = (decoded[0] as num).toDouble();
+      final lon = (decoded[1] as num).toDouble();
+      if (!lat.isFinite || !lon.isFinite) {
+        return;
+      }
+
+      final newLocation = LatLng(lat, lon);
+      if (!newLocation.isValid) return;
+
+      final oldLocation = _currentLocation;
 
       if (_lastLocation != null && _lastUpdateTime != null) {
         if (newLocation.latitude != _lastLocation!.latitude ||
@@ -398,55 +506,65 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
             _lastLocation!,
             newLocation,
           );
-          final time =
+          final elapsed =
               DateTime.now().difference(_lastUpdateTime!).inMilliseconds /
               1000.0;
-
-          if (time > 0) {
-            final speed = dist / time;
-            _speedKmh = speed * 3.6;
-
-            if (_speedKmh > 500) _speedKmh = 0; // hard limit of 500km/h
+          if (elapsed > 0) {
+            _speedKmh = (dist / elapsed) * 3.6;
+            if (_speedKmh > 500) _speedKmh = 0;
           }
-
           _lastLocation = newLocation;
           _lastUpdateTime = DateTime.now();
-        } else {
-          if (DateTime.now().difference(_lastUpdateTime!).inSeconds > 10) {
-            _speedKmh = 0.0;
-          }
+        } else if (DateTime.now().difference(_lastUpdateTime!).inSeconds > 10) {
+          _speedKmh = 0.0;
         }
       } else {
         _lastLocation = newLocation;
         _lastUpdateTime = DateTime.now();
       }
 
-      LatLng? oldLocation;
-      if (_currentLocation != null) {
-        oldLocation = _currentLocation!;
+      _currentLocation = newLocation;
+      _currentLocationNotifier.value = newLocation;
+
+      final lastSavedLocation = _lastSavedLocation;
+      final shouldSaveLocation =
+          lastSavedLocation == null ||
+          const Distance().as(
+                LengthUnit.Meter,
+                lastSavedLocation,
+                newLocation,
+              ) >=
+              50.0;
+
+      if (shouldSaveLocation) {
+        _lastSavedLocation = newLocation;
+        unawaited(_saveLastMapLocation(newLocation));
       }
 
-      if (mounted) {
-        setState(() {
-          _currentLocation = newLocation;
-        });
-      }
+      if (widget.isActive && _isMapReady && (init || _follow)) {
+        final distanceFromCamera = const Distance().as(
+          LengthUnit.Meter,
+          _mapController.camera.center,
+          newLocation,
+        );
 
-      if (init || _follow) {
-        if (oldLocation == null) {
-          _mapController.move(_currentLocation!, _mapController.camera.zoom);
-        } else {
-          animatedUpdate(
-            _mapController.camera.center,
-            _currentLocation!,
-            _mapController.camera.zoom,
-            _mapController.camera.zoom,
-            const Duration(milliseconds: 500),
-          );
+        final minimumMoveMeters = init ? 3.0 : 15.0;
+        if (distanceFromCamera >= minimumMoveMeters) {
+          if (oldLocation == null) {
+            _mapController.move(newLocation, _mapController.camera.zoom);
+          } else {
+            animatedUpdate(
+              _mapController.camera.center,
+              newLocation,
+              _mapController.camera.zoom,
+              _mapController.camera.zoom,
+              const Duration(milliseconds: 500),
+            );
+          }
         }
       }
     } catch (e) {
-      if (!_dialogOpen && mounted) {
+      if (!_dialogOpen && mounted && widget.isActive) {
         _dialogOpen = true;
         showDialog(
           context: context,
@@ -468,17 +586,22 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
     setLocation(true);
   }
 
-  void updateLocation() async {
+  void updateLocation() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 3), (timer) async {
-      if (mounted) await setLocation(false);
+    if (!mounted || !widget.isActive) {
+      _timer = null;
+      return;
+    }
+
+    _timer = Timer.periodic(const Duration(seconds: 3), (timer) {
+      if (mounted && widget.isActive) unawaited(setLocation(false));
     });
   }
 
   void updateCellInfo() async {
     try {
       final jsonStr = await platform.invokeMethod("getNetworkData");
-      if (jsonStr == null) return;
+      if (!mounted || !widget.isActive || jsonStr == null) return;
 
       final SIMData? simData;
 
@@ -488,7 +611,7 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
         return;
       }
 
-      if (!mounted || simData == null) return;
+      if (!mounted || !widget.isActive || simData == null) return;
 
       final String currentPlmn = simData.networkPlmn;
       final bool plmnChanged = _lastPlmn != currentPlmn;
@@ -559,7 +682,14 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
     double toZoom,
     Duration duration,
   ) {
-    _animationController.stop();
+    final previousListener = _cameraAnimationListener;
+
+    if (previousListener != null) {
+      _animationController.removeListener(previousListener);
+      _cameraAnimationListener = null;
+    }
+
+    _animationController.stop(canceled: false);
     _animationController.duration = duration;
 
     final latTween = Tween(begin: from.latitude, end: to.latitude);
@@ -580,38 +710,40 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
       }
     };
 
+    _cameraAnimationListener = listener;
     _animationController.addListener(listener);
 
     _animationController.forward(from: 0.0).then((_) {
-      if (mounted) {
-        _animationController.removeListener(listener);
+      _animationController.removeListener(listener);
+      if (identical(_cameraAnimationListener, listener)) {
+        _cameraAnimationListener = null;
       }
     });
   }
 
   void liveRecordDataPoller() {
-    if (_liveRecordTimer != null) return;
+    if (!mounted || !widget.isActive || _liveRecordTimer != null) return;
     _liveRecordTimer = Timer.periodic(const Duration(seconds: 3), (
       timer,
     ) async {
-      if (!mounted) return;
+      if (!mounted || !widget.isActive) return;
 
       if (recordingActionNotifier.value && _activeReplayData == null) {
         try {
           final jsonStr = await platform.invokeMethod("getLiveRecording");
-          if (jsonStr != null) {
-            final Map<String, dynamic> parsedJson = json.decode(jsonStr);
-            final List<dynamic> recordsList = parsedJson["records"] ?? [];
+          if (jsonStr != null && mounted && widget.isActive) {
+            final records = await parseLiveRecordingRecordsInBackground(
+              jsonStr,
+            );
 
-            setState(() {
-              _liveRecords = recordsList
-                  .whereType<Map<String, dynamic>>()
-                  .map((item) => Record.fromJson(item))
-                  .toList();
-            });
+            if (mounted &&
+                widget.isActive &&
+                !_sameRecordSnapshot(_liveRecordsNotifier.value, records)) {
+              _liveRecordsNotifier.value = records;
+            }
           }
         } catch (e) {
-          if (!_dialogOpen && mounted) {
+          if (!_dialogOpen && mounted && widget.isActive) {
             _dialogOpen = true;
             showDialog(
               context: context,
@@ -629,18 +761,33 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
     });
   }
 
+  bool _sameRecordSnapshot(List<Record> current, List<Record> next) {
+    if (identical(current, next)) return true;
+    if (current.length != next.length) return false;
+    if (current.isEmpty) return true;
+
+    final previousLast = current.last;
+    final nextLast = next.last;
+
+    return previousLast.dateTime == nextLast.dateTime &&
+        previousLast.lat == nextLast.lat &&
+        previousLast.lon == nextLast.lon;
+  }
+
   void _onTowerSettingsChanged() {
     if (!widget.databaseCellsInMapNotifier.value ||
         !widget.externalDatabaseNotifier.value) {
       _cellTowersNotifier.value = [];
       _cachedBounds = null;
       _lastQueryZoom = null;
-    } else if (_isMapReady) {
+    } else if (_isMapReady && widget.isActive) {
       checkAndLoadTowers(_mapController.camera.visibleBounds);
     }
   }
 
   void _scheduleTowerCheck(LatLngBounds visibleBounds) {
+    if (!widget.isActive) return;
+
     _towerDebounce?.cancel();
     _towerDebounce = Timer(const Duration(milliseconds: 300), () {
       checkAndLoadTowers(visibleBounds);
@@ -666,7 +813,8 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
         }
       }
 
-      final allRecords = _activeReplayData?.records ?? _liveRecords;
+      final allRecords =
+          _activeReplayData?.records ?? _liveRecordsNotifier.value;
 
       return getEventsForRecord(
         currentRecord: record,
@@ -679,7 +827,8 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
   }
 
   void checkAndLoadTowers(LatLngBounds visibleBounds) async {
-    if (_towerQueryInProgress ||
+    if (!widget.isActive ||
+        _towerQueryInProgress ||
         !widget.externalDatabaseNotifier.value ||
         !widget.databaseCellsInMapNotifier.value) {
       return;
@@ -732,7 +881,7 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
         cellsLimit,
       );
 
-      final towers = clusterMapTowers(rawTowers, currentZoom);
+      final towers = await clusterMapTowersInBackground(rawTowers, currentZoom);
 
       _cachedBounds = LatLngBounds(
         LatLng(minLat, minLng),
@@ -805,10 +954,11 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
             children: [
               LiveMap(
                 mapController: _mapController,
-                currentLocation: _currentLocation,
+                currentLocationNotifier: _currentLocationNotifier,
+                tileProvider: _tileProvider,
                 selectedRecord: _selectedRecord,
                 recordingActive: recordingActionNotifier.value,
-                liveRecords: _liveRecords,
+                liveRecordsNotifier: _liveRecordsNotifier,
                 activeReplayData: _activeReplayData,
                 followUser: _follow,
                 sharedPreferences: sharedPreferences,
@@ -833,7 +983,8 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
                   final matchedEvents = await _fetchAndMatchEvents(record);
 
                   final allSpeedtests = await SpeedtestDatabase.fetchHistory();
-                  final allRecords = _activeReplayData?.records ?? _liveRecords;
+                  final allRecords =
+                      _activeReplayData?.records ?? _liveRecordsNotifier.value;
                   final matchedSpeedtests = getSpeedtestsForRecord(
                     currentRecord: record,
                     sortedRecords: allRecords,
@@ -953,6 +1104,7 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
   }
 
   void startCellTimer() {
+    if (!mounted || !widget.isActive) return;
     updateCellInfo();
 
     _cellTimer = Timer.periodic(Duration(seconds: _updateInterval), (
@@ -963,7 +1115,7 @@ class _MapBodyState extends State<MapBody> with SingleTickerProviderStateMixin {
   }
 
   void restartTimer() {
-    if (_cellTimer == null) return;
+    if (!widget.isActive || _cellTimer == null) return;
 
     _cellTimer?.cancel();
     startCellTimer();

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -116,6 +117,13 @@ class _HomeState extends State<Home> {
             0) >=
         privacyPolicyVersion;
 
+    final savedPage = widget.sharedPreferences.getInt("lastSelectedPage") ?? 0;
+    if (savedPage >= 0 &&
+        savedPage <= 3 &&
+        (savedPage == 0 || savedPage == 3 || _privacyPolicyReviewed)) {
+      _currentPage = savedPage;
+    }
+
     _cleanOldExports();
 
     widget.platform.setMethodCallHandler((call) {
@@ -130,6 +138,8 @@ class _HomeState extends State<Home> {
           setState(() {
             _currentPage = 0;
           });
+
+          unawaited(_saveCurrentPage(0));
         }
 
         _isPipActiveNotifier.value = isPip;
@@ -316,6 +326,13 @@ class _HomeState extends State<Home> {
     setState(() {
       _currentPage = page;
     });
+    await _saveCurrentPage(page);
+  }
+
+  Future<void> _saveCurrentPage(int page) async {
+    try {
+      await widget.sharedPreferences.setInt("lastSelectedPage", page);
+    } catch (_) {}
   }
 
   @override
@@ -327,6 +344,8 @@ class _HomeState extends State<Home> {
           setState(() {
             _currentPage = 0;
           });
+
+          unawaited(_saveCurrentPage(0));
         }
       },
       child: Scaffold(
@@ -412,6 +431,7 @@ class _HomeState extends State<Home> {
               onRecordButtonPressed: (callback) {
                 _recordNotifier.value = callback;
               },
+              isActive: _currentPage == 1,
             ),
             SpeedtestBody(
               widget.platform,
