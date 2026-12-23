@@ -13,7 +13,6 @@ import android.telephony.CarrierConfigManager;
 import androidx.annotation.RequiresApi;
 import androidx.annotation.RequiresPermission;
 
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.concurrent.TimeUnit;
 
@@ -24,7 +23,7 @@ import pw.dotto.netmanager.utils.Permissions;
  * through Android instrumentation.
  *
  * @author DottoXD
- * @version 0.2.5
+ * @version 0.2.6
  */
 public class CarrierConfigInstrumentation extends Instrumentation {
     private static final int UI_AUTOMATION_ATTEMPTS = 5;
@@ -115,7 +114,7 @@ public class CarrierConfigInstrumentation extends Instrumentation {
             result.putString("result", "Carrier configuration applied and verified for subscription " + subId + ".");
             resultCode = Activity.RESULT_OK;
         } catch (Throwable throwable) {
-            Throwable cause = unwrap(throwable);
+            Throwable cause = CarrierConfigReflectionUtils.unwrapInvocationTarget(throwable);
             String message = cause.getMessage();
             result.putString("failedAt", currentStage);
             result.putString("error",
@@ -164,40 +163,23 @@ public class CarrierConfigInstrumentation extends Instrumentation {
 
     private static void applyCarrierConfigOverride(CarrierConfigManager manager, int subId, PersistableBundle updates)
             throws Exception {
-        Method method = findOverrideMethod(manager, 3);
+        Method method = CarrierConfigReflectionUtils.findOverrideConfigMethod(manager, 3);
 
         if (method != null) {
-            invokeAndUnwrap(method, manager, subId, updates, false);
+            CarrierConfigReflectionUtils.invokeAndUnwrap(method, manager, "CarrierConfigManager call failed.", subId,
+                    updates, false);
             return;
         }
 
-        method = findOverrideMethod(manager, 2);
+        method = CarrierConfigReflectionUtils.findOverrideConfigMethod(manager, 2);
 
         if (method != null) {
-            invokeAndUnwrap(method, manager, subId, updates);
+            CarrierConfigReflectionUtils.invokeAndUnwrap(method, manager, "CarrierConfigManager call failed.", subId,
+                    updates);
             return;
         }
 
         throw new UnsupportedOperationException("overrideConfig is not available on this Android build.");
-    }
-
-    private static Method findOverrideMethod(Object manager, int parameterCount) {
-        for (Method method : manager.getClass().getMethods()) {
-            if (!"overrideConfig".equals(method.getName()))
-                continue;
-
-            Class<?>[] parameterTypes = method.getParameterTypes();
-            if (parameterTypes.length != parameterCount || parameterTypes[0] != int.class
-                    || parameterTypes[1] != PersistableBundle.class) {
-                continue;
-            }
-
-            if (parameterCount == 2 || (parameterCount == 3 && parameterTypes[2] == boolean.class)) {
-                return method;
-            }
-        }
-
-        return null;
     }
 
     @RequiresPermission(Manifest.permission.READ_PHONE_STATE)
@@ -221,32 +203,5 @@ public class CarrierConfigInstrumentation extends Instrumentation {
         }
 
         return false;
-    }
-
-    private static Object invokeAndUnwrap(Method method, Object receiver, Object... args) throws Exception {
-        try {
-            return method.invoke(receiver, args);
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-
-            if (cause instanceof Exception) {
-                throw (Exception) cause;
-            }
-
-            if (cause instanceof Error) {
-                throw (Error) cause;
-            }
-
-            throw new IllegalStateException("CarrierConfigManager call failed.", cause);
-        }
-    }
-
-    private static Throwable unwrap(Throwable throwable) {
-        Throwable current = throwable;
-
-        while (current instanceof InvocationTargetException && current.getCause() != null)
-            current = current.getCause();
-
-        return current;
     }
 }

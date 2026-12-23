@@ -197,6 +197,7 @@ class DiagHub {
     _gsmCellBySlot.clear();
     _gsmMeasBySlot.clear();
     _bearersBySlot.clear();
+    dataRevision.value++;
   }
 
   Future<void> reconnect() async {

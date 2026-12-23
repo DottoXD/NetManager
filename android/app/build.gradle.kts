@@ -20,8 +20,8 @@ val pubspecText = if (pubspecFile.exists()) pubspecFile.readText() else ""
 val buildNumberMatch = Regex("""version:\s*[\d\.]+\+(\d+)""").find(pubspecText)
 val rawVersionCode = buildNumberMatch?.groupValues?.get(1)?.toIntOrNull() ?: 15
 
-val isReleaseBuild = gradle.startParameter.taskNames.any {
-    it.contains("Release", ignoreCase = true)
+val isDistributionBuild = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true) || it.contains("Store", ignoreCase = true)
 }
 
 android {
@@ -53,7 +53,7 @@ android {
 
     splits {
         abi {
-            isEnable = isReleaseBuild
+            isEnable = isDistributionBuild
             reset()
             include("armeabi-v7a", "arm64-v8a")
             isUniversalApk = true
@@ -62,7 +62,7 @@ android {
 
     packaging {
         jniLibs {
-            if (isReleaseBuild) {
+            if (isDistributionBuild) {
                 excludes += listOf(
                     "lib/x86/**",
                     "lib/x86_64/**"
@@ -121,6 +121,26 @@ android {
         debug {
             signingConfig = signingConfigs.getByName("debug")
         }
+
+        create("store") {
+            initWith(getByName("release"))
+            if (providers.gradleProperty("storeSubmission").orNull != "true") {
+                applicationIdSuffix = ".store"
+            }
+            
+            matchingFallbacks += listOf("release")
+        }
+    }
+
+    sourceSets {
+        getByName("debug") {
+            java.srcDir("src/extraFeatures/java")
+            assets.srcDir("src/extraFeatures/assets")
+        }
+        getByName("release") {
+            java.srcDir("src/extraFeatures/java")
+            assets.srcDir("src/extraFeatures/assets")
+        }
     }
 
     buildFeatures {
@@ -137,6 +157,14 @@ android {
         }
         create("play") {
             dimension = "distribution"
+        }
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().all()) { variant ->
+        if (variant.buildType == "store" && variant.productFlavors.any { it.second == "foss" }) {
+            variant.enable = false
         }
     }
 }

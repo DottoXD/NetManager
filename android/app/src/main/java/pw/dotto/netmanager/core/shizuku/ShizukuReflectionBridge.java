@@ -24,15 +24,23 @@ import rikka.shizuku.Shizuku;
  * called across the codebase to perform reflection with Shizuku.
  *
  * @author DottoXD
- * @version 0.2.5
+ * @version 0.2.6
  */
-public final class ShizukuReflectionBridge {
-    private static final int USER_SERVICE_VERSION = 11;
+public class ShizukuReflectionBridge {
+    private static final int USER_SERVICE_VERSION = 12;
+    private static final String USER_SERVICE_CLASS = "pw.dotto.netmanager.core.shizuku.ReflectionUserService";
     private static final long BIND_TIMEOUT_MS = 10000;
     private static final Object bindLock = new Object();
 
     private static volatile IReflectionUserService service;
+    private static volatile IBearerDataListener.Stub bearerDataListener;
     private static volatile boolean bindInFlight = false;
+
+    public interface BearerDataCallback {
+        void onData(String json);
+
+        void onError(String message);
+    }
 
     public static int getHiddenIntField(Parcelable signalStrength, String className, String fieldName) {
         IReflectionUserService current = ensureServiceIsRunning();
@@ -81,6 +89,53 @@ public final class ShizukuReflectionBridge {
         }
     }
 
+    public static boolean startBearerMonitoring(int subId, int slot, BearerDataCallback callback) {
+        IReflectionUserService current = ensureServiceIsRunning();
+        if (current == null || callback == null) {
+            return false;
+        }
+
+        try {
+            IBearerDataListener.Stub listener = new IBearerDataListener.Stub() {
+                @Override
+                public void onBearerData(String json) {
+                    callback.onData(json);
+                }
+
+                @Override
+                public void onBearerError(String message) {
+                    callback.onError(message);
+                }
+            };
+
+            String status = current.startBearerMonitoring(subId, slot, listener);
+            boolean started = "started".equals(status);
+            bearerDataListener = started ? listener : null;
+            DebugLogger.add("Shizuku bearer monitoring: " + status + ".");
+            return started;
+        } catch (Exception error) {
+            bearerDataListener = null;
+            invalidateService("startBearerMonitoring", error);
+            return false;
+        }
+    }
+
+    public static void stopBearerMonitoring() {
+        IReflectionUserService current = service;
+        bearerDataListener = null;
+        if (current == null) {
+            return;
+        }
+
+        try {
+            if (current.asBinder().pingBinder()) {
+                current.stopBearerMonitoring();
+            }
+        } catch (Exception error) {
+            DebugLogger.add("Shizuku bearer monitor stop failed: " + error.getMessage() + ".");
+        }
+    }
+
     public static boolean isShellSessionAvailable() {
         return ensureServiceIsRunning() != null;
     }
@@ -118,6 +173,8 @@ public final class ShizukuReflectionBridge {
 
     private static void invalidateService(String component, Exception e) {
         service = null;
+        bearerDataListener = null;
+
         DebugLogger.add("ShizukuReflectionBridge: " + component
                 + " failed (" + e.getClass().getSimpleName()
                 + "): " + e.getMessage() + ".");
@@ -200,7 +257,7 @@ public final class ShizukuReflectionBridge {
         final AtomicBoolean bindWaitTimedOut = new AtomicBoolean(false);
 
         Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(
-                new ComponentName(PACKAGE_NAME, ReflectionUserService.class.getName()))
+                new ComponentName(PACKAGE_NAME, USER_SERVICE_CLASS))
                 .daemon(false)
                 .processNameSuffix("reflection")
                 .debuggable(false)

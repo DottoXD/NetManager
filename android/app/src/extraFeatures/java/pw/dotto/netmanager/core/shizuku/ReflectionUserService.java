@@ -32,9 +32,11 @@ import pw.dotto.netmanager.utils.DebugLogger;
  * gather extra cell data & carrier config data on modern Android versions.
  *
  * @author DottoXD
- * @version 0.2.5
+ * @version 0.2.6
  */
 public class ReflectionUserService extends IReflectionUserService.Stub {
+    private static final String BEARER_MONITOR_IMPLEMENTATION = "pw.dotto.netmanager.core.shizuku.ShizukuBearerMonitor";
+
     private static volatile boolean useCarrierConfigInstrumentation;
     // private final NetworkLockService networkLockService = new
     // NetworkLockService();
@@ -71,13 +73,62 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
     public ReflectionUserService() {
     }
 
-    private static void requireShellExecution() {
+    private static boolean requireShellExecution() {
         if (android.os.Process.myUid() != 2000) {
             throw new SecurityException(
                     "NetManager Shizuku services requires ADB shell UID 2000.");
         }
 
-        TelephonyHiddenApiAccess.initializeIfAvailable();
+        return TelephonyHiddenApiAccess.initializeIfAvailable();
+    }
+
+    @Override
+    public String startBearerMonitoring(int subId, int slot, IBearerDataListener listener) {
+        if (!requireShellExecution()) {
+            return "unavailable";
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return "unsupported";
+        }
+
+        try {
+            Class<?> implementation = Class.forName(BEARER_MONITOR_IMPLEMENTATION);
+            Method method = implementation.getMethod("start", int.class, int.class, IBearerDataListener.class);
+
+            return (String) method.invoke(null, subId, slot, listener);
+        } catch (ClassNotFoundException unavailable) {
+            return "unavailable";
+        } catch (InvocationTargetException error) {
+            Throwable cause = error.getCause() == null ? error : error.getCause();
+            String message = cause.getMessage();
+
+            throw new IllegalStateException("Bearer monitoring failed: " + cause.getClass().getSimpleName()
+                    + (message == null || message.isEmpty() ? "." : ": " + message + "."), cause);
+        } catch (Exception error) {
+            throw new IllegalStateException("Could not start bearer monitoring: " + error.getMessage() + ".", error);
+        }
+    }
+
+    @Override
+    public String stopBearerMonitoring() {
+        if (!requireShellExecution()) {
+            return "unavailable";
+        }
+
+        try {
+            Class<?> implementation = Class.forName(BEARER_MONITOR_IMPLEMENTATION);
+            Method method = implementation.getMethod("stop");
+
+            return (String) method.invoke(null);
+        } catch (ClassNotFoundException unavailable) {
+            return "unavailable";
+        } catch (InvocationTargetException error) {
+            Throwable cause = error.getCause() == null ? error : error.getCause();
+            throw new IllegalStateException("Could not stop bearer monitoring: " + cause.getMessage() + ".", cause);
+        } catch (Exception error) {
+            throw new IllegalStateException("Could not stop bearer monitoring: " + error.getMessage() + ".", error);
+        }
     }
 
     @Override
@@ -207,7 +258,7 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
                 try {
                     applyCarrierConfigOverride(service, subId, updates);
                 } catch (Throwable directFailure) {
-                    Throwable cause = unwrapInvocationTarget(directFailure);
+                    Throwable cause = CarrierConfigReflectionUtils.unwrapInvocationTarget(directFailure);
 
                     if (Build.VERSION.SDK_INT >= 34 && isShellOverrideDenied(cause)) {
                         useCarrierConfigInstrumentation = true;
@@ -217,7 +268,7 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
                         return applyCarrierConfigViaInstrumentation(packageName, subId, feature, value);
                     }
 
-                    throwAsException(cause);
+                    throw CarrierConfigReflectionUtils.asException(cause, "CarrierConfig update failed.");
                 }
 
                 long deadline = System.currentTimeMillis() + 6000L;
@@ -236,7 +287,7 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
             } catch (RuntimeException e) {
                 throw e;
             } catch (Throwable t) {
-                Throwable cause = unwrapInvocationTarget(t);
+                Throwable cause = CarrierConfigReflectionUtils.unwrapInvocationTarget(t);
                 String message = cause.getMessage();
 
                 throw new IllegalStateException("CarrierConfig update failed: " + cause.getClass().getSimpleName()
@@ -268,7 +319,7 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
     }
 
     private static boolean isShellOverrideDenied(Throwable throwable) {
-        Throwable cause = unwrapInvocationTarget(throwable);
+        Throwable cause = CarrierConfigReflectionUtils.unwrapInvocationTarget(throwable);
 
         if (cause instanceof SecurityException)
             return true;
@@ -451,27 +502,6 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
         return null;
     }
 
-    private static Throwable unwrapInvocationTarget(Throwable throwable) {
-        Throwable current = throwable;
-
-        while (current instanceof InvocationTargetException && current.getCause() != null)
-            current = current.getCause();
-
-        return current;
-    }
-
-    private static void throwAsException(Throwable throwable) throws Exception {
-        if (throwable instanceof Exception) {
-            throw (Exception) throwable;
-        }
-
-        if (throwable instanceof Error) {
-            throw (Error) throwable;
-        }
-
-        throw new IllegalStateException("CarrierConfig update failed.", throwable);
-    }
-
     private Object loadCarrierConfigService() throws Exception {
         @SuppressLint("PrivateApi")
         Class<?> serviceManagerClass = Class.forName("android.os.ServiceManager");
@@ -505,7 +535,8 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
 
         if (method != null) {
             try {
-                result = invokeAndUnwrap(method, service, subId, getCallingPackageName(), null);
+                result = CarrierConfigReflectionUtils.invokeAndUnwrap(method, service,
+                        "CarrierConfig system service call failed.", subId, getCallingPackageName(), null);
             } catch (Exception ignored) {
             }
         }
@@ -515,7 +546,8 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
 
             if (method != null) {
                 try {
-                    result = invokeAndUnwrap(method, service, subId, getCallingPackageName());
+                    result = CarrierConfigReflectionUtils.invokeAndUnwrap(method, service,
+                            "CarrierConfig system service call failed.", subId, getCallingPackageName());
                 } catch (Exception ignored) {
                 }
             }
@@ -526,7 +558,8 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
 
             if (method != null) {
                 try {
-                    result = invokeAndUnwrap(method, service, subId);
+                    result = CarrierConfigReflectionUtils.invokeAndUnwrap(method, service,
+                            "CarrierConfig system service call failed.", subId);
                 } catch (Exception ignored) {
                 }
             }
@@ -542,16 +575,18 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
 
     private static void applyCarrierConfigOverride(Object service, int subId, PersistableBundle updates)
             throws Exception {
-        Method method = findMethod(service, "overrideConfig", 3);
+        Method method = CarrierConfigReflectionUtils.findOverrideConfigMethod(service, 3);
 
         if (method != null) {
-            invokeAndUnwrap(method, service, subId, updates, false);
+            CarrierConfigReflectionUtils.invokeAndUnwrap(method, service, "CarrierConfig system service call failed.",
+                    subId, updates, false);
             return;
         }
 
-        method = findMethod(service, "overrideConfig", 2);
+        method = CarrierConfigReflectionUtils.findOverrideConfigMethod(service, 2);
         if (method != null) {
-            invokeAndUnwrap(method, service, subId, updates);
+            CarrierConfigReflectionUtils.invokeAndUnwrap(method, service, "CarrierConfig system service call failed.",
+                    subId, updates);
             return;
         }
 
@@ -580,31 +615,9 @@ public class ReflectionUserService extends IReflectionUserService.Stub {
                     && parameterTypes[1] != String.class) {
                 continue;
             }
-            if (name.equals("overrideConfig")) {
-                if (parameterCount < 2 || parameterTypes[1] != PersistableBundle.class)
-                    continue;
-                if (parameterCount == 3 && parameterTypes[2] != boolean.class)
-                    continue;
-            }
             return method;
         }
         return null;
-    }
-
-    private static Object invokeAndUnwrap(Method method, Object receiver, Object... args)
-            throws Exception {
-        try {
-            return method.invoke(receiver, args);
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof Exception) {
-                throw (Exception) cause;
-            }
-            if (cause instanceof Error) {
-                throw (Error) cause;
-            }
-            throw new IllegalStateException("CarrierConfig system service call failed.", cause);
-        }
     }
 
     private PersistableBundle loadCarrierConfig(int subId) {

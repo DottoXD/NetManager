@@ -3,5 +3,9 @@
          the Flutter tool needs it to communicate with the running application
          to allow setting breakpoints, to provide hot reload, etc.
     -->
-    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.INTERNET" />
+    <instrumentation
+        android:name="pw.dotto.netmanager.core.shizuku.CarrierConfigInstrumentation"
+        android:targetPackage="${applicationId}"
+        android:functionalTest="false" />
 </manifest>

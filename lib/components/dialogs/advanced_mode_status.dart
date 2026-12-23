@@ -11,8 +11,8 @@ class AdvancedModeStatusDialog extends StatelessWidget {
   final int shizukuStatus;
   final int diagStatus;
 
-  String _getShizukuStatusText(AppLocalizations appLocalizations) {
-    switch (shizukuStatus) {
+  String _getStatusText(int status, AppLocalizations appLocalizations) {
+    switch (status) {
       case 0:
         return appLocalizations.advancedMenuEnabledWorking;
       case 1:
@@ -25,36 +25,8 @@ class AdvancedModeStatusDialog extends StatelessWidget {
     }
   }
 
-  String _getDiagStatusText(AppLocalizations appLocalizations) {
-    switch (diagStatus) {
-      case 0:
-        return appLocalizations.advancedMenuEnabledWorking;
-      case 1:
-        return appLocalizations.advancedMenuPermissionDenied;
-      case 2:
-        return appLocalizations.advancedMenuNotInstalledRunning;
-      case 3:
-      default:
-        return appLocalizations.advancedMenuUnknown;
-    }
-  }
-
-  IconData _getShizukuStatusIcon(AppLocalizations appLocalizations) {
-    switch (shizukuStatus) {
-      case 0:
-        return Icons.check_circle_outline;
-      case 1:
-        return Icons.gpp_maybe_outlined;
-      case 2:
-        return Icons.no_cell_outlined;
-      case 3:
-      default:
-        return Icons.help_outline;
-    }
-  }
-
-  IconData _getDiagStatusIcon(AppLocalizations appLocalizations) {
-    switch (diagStatus) {
+  IconData _getStatusIcon(int status) {
+    switch (status) {
       case 0:
         return Icons.check_circle_outline;
       case 1:
@@ -95,15 +67,19 @@ class AdvancedModeStatusDialog extends StatelessWidget {
             child: Column(
               children: [
                 ListTile(
-                  leading: Icon(_getShizukuStatusIcon(appLocalizations)),
+                  leading: Icon(_getStatusIcon(shizukuStatus)),
                   title: Text(appLocalizations.advancedMenuShizuku),
-                  subtitle: Text(_getShizukuStatusText(appLocalizations)),
+                  subtitle: Text(
+                    _getStatusText(shizukuStatus, appLocalizations),
+                  ),
                 ),
                 const Divider(height: 1, indent: 16, endIndent: 16),
                 ListTile(
-                  leading: Icon(_getDiagStatusIcon(appLocalizations)),
+                  leading: Icon(_getStatusIcon(shizukuStatus)),
                   title: Text(appLocalizations.advancedMenuDiag),
-                  subtitle: Text(_getDiagStatusText(appLocalizations)),
+                  subtitle: Text(
+                    _getStatusText(shizukuStatus, appLocalizations),
+                  ),
                 ),
               ],
             ),

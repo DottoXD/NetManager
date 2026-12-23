@@ -19,7 +19,7 @@ import java.util.Arrays;
  * @author DottoXD
  * @version 0.2.5
  */
-final class CarrierConfigOverrides {
+public final class CarrierConfigOverrides {
     private CarrierConfigOverrides() {
     }
 

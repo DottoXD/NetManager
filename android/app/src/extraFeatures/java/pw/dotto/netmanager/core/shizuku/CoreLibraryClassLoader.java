@@ -20,7 +20,7 @@ import java.lang.reflect.Executable;
  * layout mirrors when the original definitions are unavailable.
  *
  * @author DottoXD
- * @version 0.2.5
+ * @version 0.2.6
  */
 class CoreLibraryClassLoader extends PathClassLoader {
     static String getCoreOjPath() {

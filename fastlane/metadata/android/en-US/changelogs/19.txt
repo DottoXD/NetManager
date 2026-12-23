@@ -1,0 +1,3 @@
+- The map page's performance has been improved.
+- Advanced mode improvements and additions.
+- The carrier config editor (and all features involving hidden API access) is now available on the Play flavor of the app too.

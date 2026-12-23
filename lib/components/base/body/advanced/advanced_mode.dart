@@ -15,6 +15,7 @@ import 'package:netmanager/components/base/body/advanced/widgets/ims_status_page
 import 'package:netmanager/components/base/body/advanced/widgets/lte_serving_cell_page.dart';
 //import 'package:netmanager/components/base/body/advanced/widgets/network_lock_page.dart';
 import 'package:netmanager/components/base/body/advanced/widgets/page_dots.dart';
+import 'package:netmanager/components/base/body/advanced/widgets/shizuku_bearer_hub.dart';
 import 'package:netmanager/l10n/app_localizations.dart';
 
 enum _PageType {
@@ -96,6 +97,9 @@ class _AdvancedModeBodyState extends State<AdvancedModeBody>
   bool _shizukuOk = false;
   bool _diagOk = false;
   bool _holdsDiagHub = false;
+  bool _shizukuBearerAvailable = false;
+  int? _bearerMonitoringSlot;
+  int _bearerMonitoringRequestId = 0;
   bool _carrierEditInProgress = false;
   bool _lockAvailable = false;
   int _lockAvailabilityRequestId = 0;
@@ -172,6 +176,7 @@ class _AdvancedModeBodyState extends State<AdvancedModeBody>
     WidgetsBinding.instance.addObserver(this);
     widget.currentSimSlotNotifier.addListener(_fetchData);
     widget.currentSimSlotNotifier.addListener(_refreshLockAvailability);
+    widget.currentSimSlotNotifier.addListener(_restartBearerMonitoring);
     widget.updateIntervalNotifier.addListener(_restartTimer);
     widget.onUpdateButtonPressed?.call(_fetchData);
 
@@ -243,6 +248,13 @@ class _AdvancedModeBodyState extends State<AdvancedModeBody>
       }
     }
 
+    if (shizukuNow) {
+      await _startBearerMonitoring(force: true);
+    } else {
+      await _stopBearerMonitoring();
+    }
+
+    if (!mounted) return;
     await _refreshLockAvailability();
     _loading = false;
     _refreshState();
@@ -286,6 +298,94 @@ class _AdvancedModeBodyState extends State<AdvancedModeBody>
     _carrierNotifier.value = const {};
     _imsNotifier.value = const {};
     _logsNotifier.value = const [];
+    ShizukuBearerHub.instance.clear();
+  }
+
+  Future<void> _startBearerMonitoring({bool force = false}) async {
+    if (!mounted || !_shizukuOk) return;
+
+    final slot = widget.currentSimSlotNotifier.value;
+    if (!force && _bearerMonitoringSlot == slot && _shizukuBearerAvailable) {
+      return;
+    }
+
+    final requestId = ++_bearerMonitoringRequestId;
+    _bearerMonitoringSlot = slot;
+    final shizukuBearerHub = ShizukuBearerHub.instance;
+
+    try {
+      shizukuBearerHub.clear();
+      await shizukuBearerHub.startListening();
+
+      if (!mounted || requestId != _bearerMonitoringRequestId || !_shizukuOk) {
+        await shizukuBearerHub.stopListening();
+        return;
+      }
+
+      final available =
+          await _advancedChn.invokeMethod<bool>("startBearerMonitoring", {
+            "slot": slot,
+          }) ??
+          false;
+
+      if (!mounted || requestId != _bearerMonitoringRequestId) return;
+
+      _bearerMonitoringSlot = available ? slot : null;
+      _shizukuBearerAvailable = available;
+
+      if (!available) {
+        await shizukuBearerHub.stopListening();
+      }
+
+      _refreshState();
+    } on PlatformException catch (error) {
+      if (!mounted || requestId != _bearerMonitoringRequestId) return;
+
+      _bearerMonitoringSlot = null;
+      _shizukuBearerAvailable = false;
+      shizukuBearerHub.lastError.value = error.message ?? error.code;
+      await shizukuBearerHub.stopListening(clearData: false);
+
+      try {
+        await _advancedChn.invokeMethod<bool>("stopBearerMonitoring");
+      } catch (_) {}
+
+      _refreshState();
+    } catch (error) {
+      if (!mounted || requestId != _bearerMonitoringRequestId) return;
+
+      _bearerMonitoringSlot = null;
+      _shizukuBearerAvailable = false;
+      shizukuBearerHub.lastError.value = error.toString();
+      await shizukuBearerHub.stopListening(clearData: false);
+
+      try {
+        await _advancedChn.invokeMethod<bool>("stopBearerMonitoring");
+      } catch (_) {}
+      _refreshState();
+    }
+  }
+
+  Future<void> _stopBearerMonitoring() async {
+    _bearerMonitoringRequestId++;
+    final wasActive = _bearerMonitoringSlot != null || _shizukuBearerAvailable;
+    _bearerMonitoringSlot = null;
+    _shizukuBearerAvailable = false;
+
+    if (wasActive) {
+      try {
+        await _advancedChn.invokeMethod<bool>("stopBearerMonitoring");
+      } catch (_) {}
+    }
+
+    await ShizukuBearerHub.instance.stopListening();
+    if (mounted) _refreshState();
+  }
+
+  void _restartBearerMonitoring() {
+    if (_shizukuOk) {
+      _startBearerMonitoring(force: true);
+    }
   }
 
   @override
@@ -302,9 +402,11 @@ class _AdvancedModeBodyState extends State<AdvancedModeBody>
       DiagHub.instance.release();
     }
 
+    _stopBearerMonitoring();
     _timer?.cancel();
     widget.currentSimSlotNotifier.removeListener(_fetchData);
     widget.currentSimSlotNotifier.removeListener(_refreshLockAvailability);
+    widget.currentSimSlotNotifier.removeListener(_restartBearerMonitoring);
     widget.updateIntervalNotifier.removeListener(_restartTimer);
     widget.onUpdateButtonPressed?.call(() {});
     _pageController.dispose();
@@ -499,8 +601,11 @@ class _AdvancedModeBodyState extends State<AdvancedModeBody>
 
     if (_diagOk) {
       pageTypes.add(_PageType.lteServing);
-      pageTypes.add(_PageType.bearers);
       pageTypes.add(_PageType.diagUtils);
+    }
+
+    if (_diagOk || _shizukuBearerAvailable) {
+      pageTypes.add(_PageType.bearers);
     }
 
     return pageTypes;

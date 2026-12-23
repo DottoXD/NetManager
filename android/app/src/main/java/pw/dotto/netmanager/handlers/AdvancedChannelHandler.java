@@ -7,6 +7,8 @@ import androidx.annotation.NonNull;
 import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
@@ -21,13 +23,21 @@ import pw.dotto.netmanager.utils.Permissions;
  * This class handles advanced mode cell data fetching from the Flutter side.
  *
  * @author DottoXD
- * @version 0.2.5
+ * @version 0.2.6
  */
 public class AdvancedChannelHandler implements MethodChannel.MethodCallHandler {
-    private final WeakReference<MainActivity> activityReference;
+    private static final ExecutorService BEARER_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "netmanager-bearers");
+        thread.setDaemon(true);
+        return thread;
+    });
 
-    public AdvancedChannelHandler(MainActivity activity) {
+    private final WeakReference<MainActivity> activityReference;
+    private final BearerEventStreamHandler bearerEventStreamHandler;
+
+    public AdvancedChannelHandler(MainActivity activity, BearerEventStreamHandler bearerEventStreamHandler) {
         activityReference = new WeakReference<>(activity);
+        this.bearerEventStreamHandler = bearerEventStreamHandler;
     }
 
     @SuppressLint("MissingPermission")
@@ -38,6 +48,60 @@ public class AdvancedChannelHandler implements MethodChannel.MethodCallHandler {
             return;
 
         switch (call.method) {
+            case "startBearerMonitoring":
+                if (!activity.isAdvancedMode()) {
+                    result.error("ADVANCED_MODE_DISABLED", "Advanced mode is not enabled.", null);
+                    return;
+                }
+
+                int requestedSlot = activity.getSelectedSim();
+                if (call.arguments instanceof Map) {
+                    Object slotArgument = ((Map<?, ?>) call.arguments).get("slot");
+
+                    if (slotArgument instanceof Number) {
+                        requestedSlot = ((Number) slotArgument).intValue();
+                    }
+                }
+
+                final int slot = requestedSlot;
+                final int bearerSubId = activity.getCore() != null ? activity.getCore().getSubscriptionId(slot) : -1;
+                if (bearerSubId <= 0) {
+                    result.success(false);
+                    return;
+                }
+
+                BEARER_EXECUTOR.execute(() -> {
+                    boolean started = ShizukuReflectionBridge.startBearerMonitoring(bearerSubId, slot,
+                            new ShizukuReflectionBridge.BearerDataCallback() {
+                                @Override
+                                public void onData(String json) {
+                                    bearerEventStreamHandler.emit(json);
+                                }
+
+                                @Override
+                                public void onError(String message) {
+                                    bearerEventStreamHandler.emitError(message);
+                                }
+                            });
+
+                    MainActivity current = activityReference.get();
+                    if (current != null) {
+                        current.runOnUiThread(() -> result.success(started));
+                    }
+                });
+                break;
+
+            case "stopBearerMonitoring":
+                BEARER_EXECUTOR.execute(() -> {
+                    ShizukuReflectionBridge.stopBearerMonitoring();
+                    MainActivity current = activityReference.get();
+
+                    if (current != null) {
+                        current.runOnUiThread(() -> result.success(true));
+                    }
+                });
+                break;
+
             case "getAdvancedModeData":
                 if (!activity.isAdvancedMode()) {
                     result.error("ADVANCED_MODE_DISABLED", "Advanced mode is not enabled.", null);

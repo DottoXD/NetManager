@@ -29,8 +29,8 @@ android {
         applicationId = "pw.dotto.netmanager"
         minSdk = 30
         targetSdk = 37
-        versionCode = 18
-        versionName = "0.2.5"
+        versionCode = 19
+        versionName = "0.2.6"
 
         resourceConfigurations.clear()
         resourceConfigurations.addAll(listOf("en", "it"))

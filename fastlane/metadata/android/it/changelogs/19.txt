@@ -1,0 +1,3 @@
+- Le performance della mappa sono state migliorate.
+- Miglioramenti e aggiunte con la modalità avanzata.
+- L'editor della carrier config (e tutte le funzionalità che utilizzano API nascoste) è ora disponibile anche sul flavor Play dell'app.

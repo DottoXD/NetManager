@@ -22,7 +22,7 @@ import java.lang.reflect.Method;
  * current process for advanced telephony features.
  *
  * @author DottoXD
- * @version 0.2.5
+ * @version 0.2.6
  */
 public final class TelephonyHiddenApiBypass {
     private static final String[] EXEMPTIONS = {

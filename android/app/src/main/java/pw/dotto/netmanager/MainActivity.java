@@ -19,6 +19,7 @@ import pw.dotto.netmanager.core.processors.DevicePatches;
 import pw.dotto.netmanager.fetchers.Location;
 import pw.dotto.netmanager.fetchers.Sensors;
 import pw.dotto.netmanager.handlers.AdvancedChannelHandler;
+import pw.dotto.netmanager.handlers.BearerEventStreamHandler;
 import pw.dotto.netmanager.handlers.DiagChannelHandler;
 import pw.dotto.netmanager.handlers.DiagEventStreamHandler;
 import pw.dotto.netmanager.handlers.DiagRuntime;
@@ -41,7 +42,7 @@ import java.lang.ref.WeakReference;
  * events and coordination, along with managing various handlers.
  *
  * @author DottoXD
- * @version 0.2.5
+ * @version 0.2.6
  */
 public class MainActivity extends FlutterActivity {
     private static final String CHANNEL = "pw.dotto.netmanager/bridge";
@@ -49,6 +50,7 @@ public class MainActivity extends FlutterActivity {
     private static final String ADVANCED_CHANNEL = "pw.dotto.netmanager/advanced";
     private static final String DIAG_CHANNEL = "pw.dotto.netmanager/diag";
     private static final String DIAG_EVENTS_CHANNEL = "pw.dotto.netmanager/diag/events";
+    private static final String BEARER_EVENTS_CHANNEL = "pw.dotto.netmanager/bearers/events";
     private static final String NETWORK_LOCK_CHANNEL = "pw.dotto.netmanager/locks";
     private static final String STORAGE_CHANNEL = "pw.dotto.netmanager/storage";
     public static final int SHIZUKU_REQ_CODE = 23;
@@ -71,7 +73,9 @@ public class MainActivity extends FlutterActivity {
     private StorageHandler storageHandler;
     // private NetworkLockChannelHandler networkLockHandler;
     private EventChannel diagEventChn;
+    private EventChannel bearerEventChn;
     private DiagEventStreamHandler diagEventStreamHandler;
+    private BearerEventStreamHandler bearerEventStreamHandler;
 
     private SharedPreferences sharedPreferences;
     private Client activeSpeedtestClient;
@@ -91,11 +95,14 @@ public class MainActivity extends FlutterActivity {
         networkLockChn = new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), NETWORK_LOCK_CHANNEL);
         storageChn = new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), STORAGE_CHANNEL);
         diagEventChn = new EventChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), DIAG_EVENTS_CHANNEL);
+        bearerEventChn = new EventChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), BEARER_EVENTS_CHANNEL);
 
         chn.setMethodCallHandler(new MainChannelHandler(this));
         storageHandler = new StorageHandler(this);
         storageChn.setMethodCallHandler(storageHandler);
-        advancedChn.setMethodCallHandler(new AdvancedChannelHandler(this));
+        bearerEventStreamHandler = new BearerEventStreamHandler();
+        bearerEventChn.setStreamHandler(bearerEventStreamHandler);
+        advancedChn.setMethodCallHandler(new AdvancedChannelHandler(this, bearerEventStreamHandler));
         diagChn.setMethodCallHandler(new DiagChannelHandler(this));
         // networkLockHandler = new NetworkLockChannelHandler(this);
         // networkLockChn.setMethodCallHandler(networkLockHandler);
@@ -299,6 +306,10 @@ public class MainActivity extends FlutterActivity {
             networkLockChn.setMethodCallHandler(null);
         if (diagEventChn != null)
             diagEventChn.setStreamHandler(null);
+        if (bearerEventChn != null)
+            bearerEventChn.setStreamHandler(null);
+        if (bearerEventStreamHandler != null)
+            bearerEventStreamHandler.dispose();
 
         stopActiveSpeedtest();
 
