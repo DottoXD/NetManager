@@ -20,7 +20,7 @@ dependencies:
   sentry_flutter: 10.9.0
   http: 1.7.0
   intl: 0.20.3
-  path_provider: 2.1.6
+  path_provider: 2.1.7
   sqflite: 2.4.7
   flutter_localizations:
     sdk: flutter
